@@ -77,6 +77,8 @@ class SyncStatus:
         }
 
     def update(self, **kwargs):
+        if kwargs.get("state") in ("checking", "error", "ready", "offline", "waiting_for_internet"):
+            kwargs.setdefault("last_attempt", time.time())
         with self._lock:
             self._data.update(kwargs)
             self._data["updated_at"] = time.time()
@@ -136,14 +138,66 @@ def free_disk_mb(path=DATA_DIR):
 # --------------------------------------------------------------------------
 # Bulk data
 # --------------------------------------------------------------------------
+class SyncError(Exception):
+    """A sync problem with a message that makes sense to a player."""
+
+
+def _get_json(url):
+    resp = session.get(url, timeout=30)
+    try:
+        body = resp.json()
+    except ValueError:
+        body = None
+    if resp.status_code != 200 or not isinstance(body, dict) or body.get("object") == "error":
+        details = (body or {}).get("details") if isinstance(body, dict) else None
+        raise SyncError(
+            f"Scryfall answered {resp.status_code}" + (f": {details}" if details else "")
+        )
+    return body
+
+
 def _default_cards_meta():
-    resp = session.get(SCRYFALL_BULK_URL, timeout=30)
-    resp.raise_for_status()
-    return next(x for x in resp.json()["data"] if x["type"] == "default_cards")
+    """Scryfall's description of the "Default Cards" bulk file."""
+    body = _get_json(SCRYFALL_BULK_URL)
+    items = body.get("data") or []
+    meta = next((x for x in items if x.get("type") == "default_cards"), None)
+    if meta is None:
+        raise SyncError("Scryfall's bulk data list has no \"default_cards\" file right now.")
+
+    if not meta.get("download_uri") and meta.get("uri"):
+        # The list entry is missing the link; the item's own API object
+        # normally has it.
+        log.warning("default_cards entry has no download_uri (fields: %s); fetching %s",
+                    sorted(meta), meta["uri"])
+        meta = {**meta, **_get_json(meta["uri"])}
+
+    if not meta.get("download_uri"):
+        log.error("Bulk data entry without download_uri: %s", json.dumps(meta)[:2000])
+        raise SyncError(
+            "Scryfall didn't include a download link for the card data. "
+            "This is usually temporary while Scryfall regenerates its files."
+        )
+    meta.setdefault("updated_at", "")
+    return meta
 
 
 def remote_bulk_version():
     return _default_cards_meta()["updated_at"]
+
+
+def describe_sync_error(exc):
+    """Turn an exception from the sync into a short, readable sentence."""
+    if isinstance(exc, SyncError):
+        return str(exc)
+    if isinstance(exc, requests.ConnectionError):
+        return "Couldn't reach Scryfall. Check that the printer is connected to the internet."
+    if isinstance(exc, requests.Timeout):
+        return "Scryfall took too long to answer."
+    if isinstance(exc, requests.HTTPError):
+        return f"Download failed: {exc}"
+    if isinstance(exc, OSError) and getattr(exc, "errno", None) == 28:
+        return "The SD card is full."
+    return f"{exc.__class__.__name__}: {exc}"
 
 
 def local_bulk_version():
@@ -175,7 +229,8 @@ def download_bulk_database(meta=None):
     tmp.replace(BULK_JSON)
     # Only record the version once the file is complete, so an interrupted
     # download is retried on the next start instead of being skipped.
-    VERSION_FILE.write_text(meta["updated_at"], encoding="utf-8")
+    if meta.get("updated_at"):
+        VERSION_FILE.write_text(meta["updated_at"], encoding="utf-8")
 
 
 def iter_bulk_cards(path=BULK_JSON, progress=None):
@@ -597,7 +652,7 @@ def initialize_database(download_images=True, stop_event=None):
         state="checking", message="Checking Scryfall for card updates", error=None, unit=None, done=0, total=0
     )
     meta = _default_cards_meta()
-    if not BULK_JSON.exists() or local_bulk_version() != meta["updated_at"]:
+    if not BULK_JSON.exists() or not meta["updated_at"] or local_bulk_version() != meta["updated_at"]:
         download_bulk_database(meta)
         build_indexes()
     elif not database_ready():
@@ -620,11 +675,21 @@ def sync_forever(stop_event, wake_event=None, interval_hours=24):
             wait = interval_hours * 3600 if online_sync and SYNC_STATUS.snapshot()["state"] == "ready" else 60
         except Exception as e:
             log.exception("Card sync failed")
+            error = describe_sync_error(e)
+            # Can't update from Scryfall, but card data already on the SD
+            # card can still be made printable.
+            if not database_ready() and BULK_JSON.exists():
+                try:
+                    build_indexes()
+                except Exception:
+                    log.exception("Building the index from saved card data failed")
             SYNC_STATUS.update(
                 state="error",
                 message="Card update failed; retrying in 5 minutes",
-                error=str(e),
+                error=error,
                 unit=None,
+                done=0,
+                total=0,
             )
             wait = 300
 

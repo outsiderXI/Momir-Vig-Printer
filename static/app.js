@@ -185,7 +185,7 @@
           detail: "Connect the printer to Wi‑Fi and the card data downloads automatically.", note: "" };
       case "error":
         return { icon: "⚠️", title: ready ? "Ready to print, but the last update failed" : "Card data download failed", percent: null,
-          detail: sync.error || "", note: "It retries automatically every 5 minutes." };
+          detail: sync.error || "", note: "It retries automatically every 5 minutes, or tap “Check for card updates”." };
       default:
         return { icon: "⏳", title: ready ? "Ready to print" : "Starting up", percent: null, detail: sync.message || "", note: "" };
     }
@@ -215,7 +215,8 @@
       <span class="k">Cards</span><span class="v">${db.ready ? Number(s.cache.cards).toLocaleString() : "—"}</span>
       <span class="k">Images saved</span><span class="v">${Number(s.cache.images).toLocaleString()} (${esc(s.cache.size)})</span>
       <span class="k">Card data from</span><span class="v">${esc(fmtDate(db.data_version))}</span>
-      <span class="k">Last checked</span><span class="v">${esc(fmtDate(s.sync.last_sync))}</span>
+      <span class="k">Last updated</span><span class="v">${esc(fmtDate(s.sync.last_sync))}</span>
+      <span class="k">Last check</span><span class="v">${esc(fmtDate(s.sync.last_attempt))}</span>
       <span class="k">Image mode</span><span class="v">${esc({ full: "Save every card", momir: "Creatures + tokens", ondemand: "Download when printed" }[s.cache.mode] || s.cache.mode)}</span>
       ${s.sync.error && s.sync.state !== "error" ? `<span class="k">Note</span><span class="v error-text">${esc(s.sync.error)}</span>` : ""}`;
 
@@ -576,7 +577,14 @@
     catch (e) { toast(e.message, true); }
   });
   $("#syncNow").addEventListener("click", async () => {
-    try { await api("/api/sync", { json: {} }); toast("Checking for updates…"); }
+    try {
+      await api("/api/sync", { json: {} });
+      toast("Checking Scryfall for updates…");
+      const btn = $("#syncNow");
+      btn.disabled = true;
+      btn.textContent = "Checking…";
+      setTimeout(refreshStatus, 1500);
+    }
     catch (e) { toast(e.message, true); }
   });
 
