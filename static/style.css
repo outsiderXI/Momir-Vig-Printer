@@ -162,6 +162,12 @@ select {
 .saved li { display: flex; justify-content: space-between; align-items: center; padding: 4px 0; }
 .saved ul { list-style: none; padding: 0; margin: 6px 0 0; }
 .link { background: none; border: 0; color: var(--bad); cursor: pointer; font-size: .85rem; }
+.db-headline { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 10px; }
+.db-headline .icon { font-size: 1.5rem; line-height: 1.2; }
+.db-headline strong { display: block; font-size: 1.02rem; }
+.db-headline span.detail { color: var(--muted); font-size: .88rem; }
+.db-progress-text { margin: -4px 0 10px; }
+#syncSummary { margin-bottom: 12px; }
 .progress { height: 8px; background: var(--bg2); border-radius: 99px; overflow: hidden; margin: 10px 0; }
 .progress div { height: 100%; width: 0; background: linear-gradient(90deg, var(--green), var(--blue)); transition: width .4s; }
 .jobs { list-style: none; padding: 0; margin: 8px 0 0; font-size: .9rem; }

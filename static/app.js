@@ -97,7 +97,7 @@
   function renderStatus(s) {
     const pill = $("#statusPill");
     const wifi = s.wifi || {};
-    const syncing = ["downloading_bulk", "indexing", "downloading_images", "checking"].includes(s.sync.state);
+    const syncing = ["downloading_bulk", "indexing", "checking"].includes(s.sync.state);
     let label = "Online";
     let cls = "ok";
     if (wifi.state === "hotspot") { label = "Setup mode"; cls = "warn"; }
@@ -114,8 +114,13 @@
     if (wifi.state === "hotspot") {
       html = `<strong>Not connected to the internet.</strong> You can still print cards that are already cached.
               <br><button type="button" class="secondary" data-goto="printer">Set up Wi‑Fi</button>`;
-    } else if (s.sync.state === "waiting_for_internet") {
-      html = "The card database hasn't been downloaded yet. Connect the printer to Wi‑Fi to get started.";
+    }
+    if (!s.database.ready) {
+      const d = describeSync(s);
+      html += `${html ? "<br><br>" : ""}<strong>${esc(d.title)}.</strong> ${esc(d.detail)}
+        ${d.percent !== null ? ` <strong>${d.percent}%</strong>` : ""}
+        <br>Printing works once the card database is ready.
+        <br><button type="button" class="secondary" data-goto="printer">See progress</button>`;
     } else if (!s.printer.online && s.printer.last_error) {
       html = `<strong>Printer problem:</strong> ${esc(s.printer.last_error)}. Check the USB cable, paper and power.`;
     }
@@ -125,27 +130,99 @@
 
     $("#setupIntro").hidden = wifi.state !== "hotspot";
 
-    // card data box
-    const sync = s.sync;
-    $("#syncSummary").innerHTML = `
-      <span class="k">Status</span><span class="v">${esc(sync.message)}</span>
-      <span class="k">Cards</span><span class="v">${Number(s.cache.cards).toLocaleString()}</span>
-      <span class="k">Cached images</span><span class="v">${Number(s.cache.images).toLocaleString()} (${esc(s.cache.size)})</span>
-      <span class="k">Cache mode</span><span class="v">${esc(s.cache.mode)}</span>
-      ${sync.error ? `<span class="k">Note</span><span class="v error-text">${esc(sync.error)}</span>` : ""}`;
-    const prog = $("#syncProgress");
-    if (syncing && sync.total > 0) {
-      prog.hidden = false;
-      prog.firstElementChild.style.width = `${Math.min(100, (100 * sync.done) / sync.total).toFixed(1)}%`;
-    } else {
-      prog.hidden = true;
-    }
+    renderDatabase(s);
 
     $("#printerSummary").innerHTML = `
       <span class="k">Printer</span><span class="v">${s.printer.online ? "Ready" : `<span class="error-text">${esc(s.printer.last_error || "Offline")}</span>`}</span>
       <span class="k">Waiting</span><span class="v">${s.printer.pending}</span>`;
 
     renderWifiSummary(wifi);
+  }
+
+
+  // ------------------------------------------------------------------
+  // card database status
+  // ------------------------------------------------------------------
+  function fmtBytes(n) {
+    if (!n) return "0 MB";
+    const mb = n / (1024 * 1024);
+    return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb.toFixed(0)} MB`;
+  }
+
+  function fmtDate(value) {
+    if (!value) return "—";
+    const d = typeof value === "number" ? new Date(value * 1000) : new Date(value);
+    if (Number.isNaN(d.getTime())) return String(value);
+    return d.toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" });
+  }
+
+  function describeSync(s) {
+    const sync = s.sync;
+    const pct = sync.total > 0 ? Math.min(100, Math.floor((100 * sync.done) / sync.total)) : null;
+    const ready = s.database.ready;
+    switch (sync.state) {
+      case "downloading_bulk":
+        return { icon: "⬇️", title: "Downloading card data from Scryfall", percent: pct,
+          detail: sync.total ? `${fmtBytes(sync.done)} of ${fmtBytes(sync.total)}` : fmtBytes(sync.done),
+          note: ready ? "You can keep printing with the current data while this runs." : "This is about 500 MB and only happens once (plus small daily updates)." };
+      case "indexing":
+        return { icon: "⚙️", title: ready ? "Updating the card search index" : "Building the card search index", percent: pct,
+          detail: "Sorting every card so searches and Momir are instant.",
+          note: "Takes a few minutes on a Raspberry Pi." };
+      case "downloading_images":
+        return { icon: "✅", title: "Ready to print", percent: pct,
+          detail: `Saving card images for offline use: ${Number(sync.done).toLocaleString()} of ${Number(sync.total).toLocaleString()}`,
+          note: "Cards not saved yet are downloaded when you print them." };
+      case "checking":
+        return { icon: "🔄", title: "Checking Scryfall for new cards", percent: null, detail: "", note: "" };
+      case "ready":
+        return { icon: "✅", title: "Ready to print", percent: null, detail: "Card data is up to date.", note: "" };
+      case "offline":
+        return { icon: "📴", title: "Ready to print (offline)", percent: null,
+          detail: "Using the saved card data. It updates automatically when the printer is online.", note: "" };
+      case "waiting_for_internet":
+        return { icon: "📶", title: "Waiting for internet", percent: null,
+          detail: "Connect the printer to Wi‑Fi and the card data downloads automatically.", note: "" };
+      case "error":
+        return { icon: "⚠️", title: ready ? "Ready to print, but the last update failed" : "Card data download failed", percent: null,
+          detail: sync.error || "", note: "It retries automatically every 5 minutes." };
+      default:
+        return { icon: "⏳", title: ready ? "Ready to print" : "Starting up", percent: null, detail: sync.message || "", note: "" };
+    }
+  }
+
+  function renderDatabase(s) {
+    const d = describeSync(s);
+    $("#dbHeadline").innerHTML = `
+      <span class="icon">${d.icon}</span>
+      <div><strong>${esc(d.title)}</strong>${d.detail ? `<span class="detail">${esc(d.detail)}</span>` : ""}</div>`;
+
+    const prog = $("#syncProgress");
+    const progText = $("#syncProgressText");
+    if (d.percent !== null) {
+      prog.hidden = false;
+      prog.firstElementChild.style.width = `${d.percent}%`;
+      progText.hidden = false;
+      progText.textContent = `${d.percent}%${d.note ? ` · ${d.note}` : ""}`;
+    } else {
+      prog.hidden = true;
+      progText.hidden = !d.note;
+      progText.textContent = d.note || "";
+    }
+
+    const db = s.database;
+    $("#syncSummary").innerHTML = `
+      <span class="k">Cards</span><span class="v">${db.ready ? Number(s.cache.cards).toLocaleString() : "—"}</span>
+      <span class="k">Images saved</span><span class="v">${Number(s.cache.images).toLocaleString()} (${esc(s.cache.size)})</span>
+      <span class="k">Card data from</span><span class="v">${esc(fmtDate(db.data_version))}</span>
+      <span class="k">Last checked</span><span class="v">${esc(fmtDate(s.sync.last_sync))}</span>
+      <span class="k">Image mode</span><span class="v">${esc({ full: "Save every card", momir: "Creatures + tokens", ondemand: "Download when printed" }[s.cache.mode] || s.cache.mode)}</span>
+      ${s.sync.error && s.sync.state !== "error" ? `<span class="k">Note</span><span class="v error-text">${esc(s.sync.error)}</span>` : ""}`;
+
+    const btn = $("#syncNow");
+    const busy = ["downloading_bulk", "indexing", "checking"].includes(s.sync.state);
+    btn.disabled = busy;
+    btn.textContent = busy ? "Updating…" : "Check for card updates";
   }
 
   // ------------------------------------------------------------------

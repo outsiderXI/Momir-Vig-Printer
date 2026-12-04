@@ -117,3 +117,24 @@ def test_open_hotspot_is_default_and_slip_has_no_password():
     slip = services.setup_slip(status)
     assert next(v for k, v in slip if k == "qr") == "WIFI:T:nopass;S:MomirVig-3F2A;P:;;"
     assert not any("Password" in str(v) for _, v in slip)
+
+
+def test_not_ready_message_explains_sync_state():
+    msg = services.database_not_ready_message({"state": "indexing", "done": 50, "total": 200})
+    assert "search index" in msg and "25%" in msg
+    assert "downloading" in services.database_not_ready_message({"state": "downloading_bulk", "done": 1, "total": 4})
+    assert "Wi-Fi" in services.database_not_ready_message({"state": "waiting_for_internet"})
+
+
+def test_status_reports_database(client):
+    s = client.get("/api/status").get_json()
+    assert s["database"]["ready"] is True
+
+
+def test_index_progress_reported(card_db):
+    import downloader
+
+    seen = []
+    list(downloader.iter_bulk_cards(progress=seen.append))
+    assert seen and seen[-1] <= card_db.BULK_JSON.stat().st_size
+    assert seen == sorted(seen)

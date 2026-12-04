@@ -31,12 +31,34 @@ def _card_dict(row):
     return {"id": card_id, "name": name, "cmc": cmc, "type_line": type_line, "cached": is_cached(card_id)}
 
 
+def _progress_text(status):
+    done, total = status.get("done") or 0, status.get("total") or 0
+    if not total:
+        return ""
+    return f" ({min(100, int(100 * done / total))}% done)"
+
+
+def database_not_ready_message(status=None):
+    """Explain *why* cards can't be printed yet, based on what the sync is doing."""
+    status = status or SYNC_STATUS.snapshot()
+    state = status.get("state")
+    if state == "downloading_bulk":
+        return "Card data is downloading from Scryfall" + _progress_text(status) + ". Try again in a few minutes."
+    if state == "indexing":
+        return "The card search index is being built" + _progress_text(status) + ". This takes a few minutes."
+    if state in ("checking", "idle"):
+        return "The printer is checking its card data. Try again in a moment."
+    if state == "error":
+        return f"The card data update failed ({status.get('error')}). It retries automatically every 5 minutes."
+    return (
+        "No card data has been downloaded yet. Connect the printer to Wi-Fi; "
+        "the download starts automatically (Printer tab shows progress)."
+    )
+
+
 def _require_database():
     if not database_ready():
-        raise ActionError(
-            "The card database hasn't been downloaded yet. Connect the printer to Wi-Fi "
-            "and wait for the first sync to finish."
-        )
+        raise ActionError(database_not_ready_message())
 
 
 # --------------------------------------------------------------------------

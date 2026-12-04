@@ -262,9 +262,23 @@ def cache_stats(max_age=60):
     return dict(_stats_cache["value"])
 
 
+_count_cache = {"mtime": None, "value": 0}
+
+
 def card_count():
-    row = _query("SELECT COUNT(DISTINCT name) FROM cards WHERE is_token = 0", one=True)
-    return row[0] if row else 0
+    """Distinct card names; recomputed only when the database file changes."""
+    try:
+        mtime = DB_FILE.stat().st_mtime
+    except FileNotFoundError:
+        return 0
+    if _count_cache["mtime"] != mtime:
+        try:
+            row = _query("SELECT COUNT(DISTINCT name) FROM cards WHERE is_token = 0", one=True)
+        except sqlite3.Error:
+            row = None
+        _count_cache["value"] = row[0] if row else 0
+        _count_cache["mtime"] = mtime
+    return _count_cache["value"]
 
 
 def human_size(num_bytes):

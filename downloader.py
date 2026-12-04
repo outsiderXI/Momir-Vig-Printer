@@ -73,6 +73,7 @@ class SyncStatus:
             "total": 0,
             "last_sync": None,
             "error": None,
+            "unit": None,
         }
 
     def update(self, **kwargs):
@@ -160,7 +161,8 @@ def download_bulk_database(meta=None):
         total = int(response.headers.get("content-length", 0))
         SYNC_STATUS.update(
             state="downloading_bulk",
-            message="Downloading Scryfall card data",
+            message="Downloading card data from Scryfall",
+            unit="bytes",
             done=0,
             total=total,
         )
@@ -176,19 +178,22 @@ def download_bulk_database(meta=None):
     VERSION_FILE.write_text(meta["updated_at"], encoding="utf-8")
 
 
-def iter_bulk_cards(path=BULK_JSON):
+def iter_bulk_cards(path=BULK_JSON, progress=None):
     """Yield cards from a Scryfall bulk file without loading it all at once.
 
     Scryfall writes one card object per line; that is streamed. If a file
     ever arrives in a different layout we fall back to json.load.
+    ``progress(bytes_read)`` is called periodically while streaming.
     """
-    with path.open("r", encoding="utf-8") as f:
+    bytes_read = 0
+    with path.open("rb") as f:
         streamed_any = False
         for raw in f:
+            bytes_read += len(raw)
             line = raw.strip()
-            if line in ("[", "]", ""):
+            if line in (b"[", b"]", b""):
                 continue
-            if line.endswith(","):
+            if line.endswith(b","):
                 line = line[:-1]
             try:
                 card = json.loads(line)
@@ -197,6 +202,8 @@ def iter_bulk_cards(path=BULK_JSON):
                     raise
                 break
             streamed_any = True
+            if progress is not None:
+                progress(bytes_read)
             yield card
         else:
             return
@@ -310,7 +317,14 @@ def _create_schema(cur):
 
 def build_indexes():
     """Build cards.db and tokens.json in a single streaming pass."""
-    SYNC_STATUS.update(state="indexing", message="Building card search index", done=0, total=0)
+    SYNC_STATUS.update(
+        state="indexing",
+        message="Building the card search index",
+        unit="bytes",
+        done=0,
+        total=BULK_JSON.stat().st_size,
+        error=None,
+    )
 
     tmp_db = DB_FILE.with_suffix(".db.building")
     if tmp_db.exists():
@@ -326,7 +340,12 @@ def build_indexes():
     batch, fts_batch, tokens = [], [], []
     count = 0
 
-    for card in iter_bulk_cards():
+    position = {"bytes": 0}
+
+    def track(n):
+        position["bytes"] = n
+
+    for card in iter_bulk_cards(progress=track):
         if not _is_printable_paper_card(card):
             continue
 
@@ -372,7 +391,7 @@ def build_indexes():
             cur.executemany("INSERT INTO cards_fts VALUES (?,?)", fts_batch)
             batch.clear()
             fts_batch.clear()
-            SYNC_STATUS.update(done=count)
+            SYNC_STATUS.update(done=position["bytes"])
 
     if batch:
         cur.executemany(insert_sql, batch)
@@ -414,6 +433,16 @@ def database_schema_version():
 
 def database_ready():
     return database_schema_version() == SCHEMA_VERSION and TOKEN_FILE.exists()
+
+
+def database_summary():
+    """Facts about the local card data for the status page."""
+    version = local_bulk_version()
+    return {
+        "ready": database_ready(),
+        "data_version": version,  # Scryfall's updated_at for the data we have
+        "has_bulk_file": BULK_JSON.exists(),
+    }
 
 
 # --------------------------------------------------------------------------
@@ -510,7 +539,8 @@ def download_missing_images(stop_event=None):
 
     SYNC_STATUS.update(
         state="downloading_images",
-        message=f"Caching {total} card images ({CACHE_MODE} mode)",
+        message=f"Saving card images for offline use ({CACHE_MODE} mode)",
+        unit="images",
         done=0,
         total=total,
     )
@@ -549,18 +579,23 @@ def initialize_database(download_images=True, stop_event=None):
     IMAGE_DIR.mkdir(parents=True, exist_ok=True)
 
     if not has_internet():
-        if database_schema_version() not in (None, SCHEMA_VERSION) and BULK_JSON.exists():
-            build_indexes()  # upgrade an old index offline
+        if not database_ready() and BULK_JSON.exists():
+            build_indexes()  # (re)build from the card data already on disk
         ready = database_ready()
         SYNC_STATUS.update(
             state="offline" if ready else "waiting_for_internet",
-            message="Offline: using local card database"
+            message="Offline: using the saved card data (it updates when the printer is online)"
             if ready
-            else "Card database not downloaded yet; connect the printer to Wi-Fi",
+            else "No card data yet. Connect the printer to Wi-Fi to download it.",
+            unit=None,
+            done=0,
+            total=0,
         )
         return ready
 
-    SYNC_STATUS.update(state="checking", message="Checking Scryfall for card updates", error=None)
+    SYNC_STATUS.update(
+        state="checking", message="Checking Scryfall for card updates", error=None, unit=None, done=0, total=0
+    )
     meta = _default_cards_meta()
     if not BULK_JSON.exists() or local_bulk_version() != meta["updated_at"]:
         download_bulk_database(meta)
@@ -571,7 +606,9 @@ def initialize_database(download_images=True, stop_event=None):
     if download_images:
         download_missing_images(stop_event=stop_event)
 
-    SYNC_STATUS.update(state="ready", message="Card database is up to date", last_sync=time.time())
+    SYNC_STATUS.update(
+        state="ready", message="Card data is up to date", last_sync=time.time(), unit=None, done=0, total=0
+    )
     return True
 
 
@@ -583,7 +620,12 @@ def sync_forever(stop_event, wake_event=None, interval_hours=24):
             wait = interval_hours * 3600 if online_sync and SYNC_STATUS.snapshot()["state"] == "ready" else 60
         except Exception as e:
             log.exception("Card sync failed")
-            SYNC_STATUS.update(state="error", message="Card sync failed; will retry", error=str(e))
+            SYNC_STATUS.update(
+                state="error",
+                message="Card update failed; retrying in 5 minutes",
+                error=str(e),
+                unit=None,
+            )
             wait = 300
 
         if wake_event is not None:

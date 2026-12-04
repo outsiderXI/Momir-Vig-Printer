@@ -14,7 +14,7 @@ from flask import Flask, abort, jsonify, redirect, request, send_file, send_from
 
 import config
 import services
-from downloader import ensure_card_image, image_path
+from downloader import database_summary, ensure_card_image, image_path
 from printer import PRINT_QUEUE
 from search import cache_stats, card_count, human_size, momir_pool_sizes, printings_for_name, search_card_candidates
 from tokens import describe_token, search_tokens
@@ -111,6 +111,7 @@ def create_app(svc):
         return jsonify(
             ok=True,
             sync=svc.sync_status(),
+            database=database_summary(),
             cache={
                 "mode": config.CACHE_MODE,
                 "images": stats["image_count"],
