@@ -1,205 +1,130 @@
 # Momir Vig Printer
 
-A polished **Raspberry Pi / Linux MTG thermal card printer** that supports:
+A **Raspberry Pi MTG thermal card printer** you control from your phone:
 
-* 🎲 **Momir mode** → type `1–16` to print a random creature by mana value
-* 🐀 **Smart token mode** → type a token name like `rat`, `treasure`, `soldier`
-* 🃏 **Print any exact card** → type `Sol Ring`, `Counterspell`, `Lightning Bolt`
-* 💾 **Full offline cache mode** → downloads and stores **all card images locally**
-* 🖨️ **Thermal printer optimized** with ESC/POS USB support
-* 🧪 **Simic-style kiosk UI** with splash art, boot sequence, cache stats, and card preview panels
-
----
-
-# Features
-
-## Unified input mode
-
-The app waits for one prompt:
-
-```text
-⚡ Input >
-```
-
-Then intelligently decides what to do.
-
-### Examples
-
-```text
-8
-```
-
-Prints a random **8 mana creature**.
-
-```text
-rat
-```
-
-Enters token mode and resolves PT / color / unique token options.
-
-```text
-sol ring
-```
-
-Prints the preferred default printing automatically.
-
-```text
-jace
-```
-
-Shows a smart choice list.
+* 🎲 **Momir**: pick X (0–16) and print a random creature with that mana value
+* 🐀 **Tokens**: search `rat`, `treasure`, `soldier`, filter by P/T and color, print several copies
+* 🃏 **Any card**: search by name, choose the printing, preview it, and print
+* 📶 **Wireless setup from your phone**: no Ethernet, keyboard or monitor needed
+* 💾 **Offline play** from a local image cache, even with no Wi‑Fi at all
+* 🖥️ The original **console kiosk UI** still runs on the Pi's screen, if one is attached
 
 ---
 
-# Hardware Requirements
+## How Wi‑Fi setup works
 
-* Raspberry Pi or Linux server
-* USB ESC/POS thermal printer - Any Epson TM-T88 themeral printer recommended
-* internet connection for first startup
-* Aboout 60 GB of free storage for full image cache mode
+1. Plug in the Pi and printer. If the Pi can't reach a known network within ~45 seconds, it
+   starts its own Wi‑Fi network called **`MomirVig-XXXX`** (password `momirvig`).
+2. The printer **prints a setup slip**. Scan its first QR code with your phone camera to join
+   the printer's network.
+3. Your phone pops up the setup page automatically (a captive portal). If it doesn't, scan the
+   second QR code or open `http://10.42.0.1`.
+4. Tap your home Wi‑Fi and enter its password. The printer leaves its setup network and joins
+   yours, then **prints a slip with its new address** (a QR code, `http://momir.local`, and its IP).
+5. Reconnect your phone to your home Wi‑Fi and scan that slip.
+
+If the password is wrong, the setup network comes back within a minute and the page explains the
+problem. If the printer later loses its Wi‑Fi (for example at a friend's house), it falls back to
+setup mode on its own. It retries known networks every few minutes while no phone is connected.
+
+**No Wi‑Fi at the venue?** Stay connected to `MomirVig-XXXX` and open `http://10.42.0.1`.
+Everything already in the image cache can be printed.
+
+To move the printer to a new network later, open the **Printer** tab, scan for networks, and connect.
 
 ---
 
-# Installation
+## Hardware
 
-## 1) Clone the repo
+* Raspberry Pi with Wi‑Fi (Pi 3B+/4/5/Zero 2 W) running **Raspberry Pi OS Bookworm or newer**
+  (it uses NetworkManager; Lite is fine)
+* USB ESC/POS thermal printer: Epson TM‑T88 series recommended
+* Storage: about 60 GB for the full image cache, or a few GB in `momir` cache mode (see below)
+
+---
+
+## Installation
 
 ```bash
 git clone https://github.com/outsiderXI/Momir-Vig-Printer.git
 cd Momir-Vig-Printer
+sudo ./deploy/install.sh
 ```
 
-## 2) Create virtual environment
+The installer:
+
+* installs the system packages (NetworkManager, avahi for `momir.local`, polkit, libusb)
+* creates the Python venv and installs `requirements.txt`
+* sets the Wi‑Fi country (`WIFI_COUNTRY=GB sudo -E ./deploy/install.sh` to choose one; default US)
+* sets the hostname to `momir`, so the app lives at **http://momir.local** (`SET_HOSTNAME=0` to skip)
+* adds the captive‑portal DNS rule, the polkit rule that lets the service manage Wi‑Fi, and the
+  USB printer udev rule
+* installs and starts the `momir-printer` systemd service
+
+No monitor or keyboard? Use `HEADLESS=1 sudo -E ./deploy/install.sh`.
+
+> First boot downloads Scryfall's card data (about 500 MB) and builds the search index. This
+> happens in the background, so the web app is usable straight away and shows progress under
+> **Printer → Card data**.
+
+### Settings
+
+Edit `/etc/default/momir-printer`, then run `sudo systemctl restart momir-printer`. The main options:
+
+| Setting | Default | |
+|---|---|---|
+| `MOMIR_CACHE_MODE` | `full` | `full` = every card image (~60 GB). `momir` = creatures + tokens only. `ondemand` = download when printed |
+| `MOMIR_HOTSPOT_PASSWORD` | `momirvig` | Setup network password (8–63 chars, empty = open) |
+| `MOMIR_WIFI_BOOT_GRACE` | `45` | Seconds to wait for a known network before starting setup mode |
+| `MOMIR_PRINT_NETWORK_SLIPS` | `true` | Print the setup and address slips |
+| `MOMIR_INCLUDE_UNSETS` | `false` | Include silver‑bordered Un‑cards in Momir |
+| `MOMIR_PRINTER_VENDOR_ID` / `_PRODUCT_ID` | `04b8` / `0202` | For other ESC/POS printers (see `lsusb`) |
+
+All settings are listed in [`config.py`](config.py).
+
+### Logs
 
 ```bash
-python3 -m venv venv
-source venv/bin/activate
+journalctl -u momir-printer -f
+tail -f data/momir.log
 ```
 
-## 3) Install requirements
+---
+
+## Console UI
+
+With a screen and keyboard attached, the classic prompt runs on tty1 alongside the web app:
+
+```text
+⚡ Input > 8          random 8-drop
+⚡ Input > rat        token mode
+⚡ Input > sol ring   print a card
+⚡ Input > wifi       show the web address / setup network
+⚡ Input > stats      cache and sync status
+```
+
+---
+
+## Development
+
+Run the whole app on a laptop with a fake Wi‑Fi backend and a dummy printer:
 
 ```bash
 pip install -r requirements.txt
+python3 main.py --dev          # http://localhost:8080
+python3 -m pytest              # tests
 ```
 
-# First Startup
+### Layout
 
-Run:
-
-```bash
-python3 main.py
-```
-
-The first startup will:
-
-1. Download the Scryfall bulk dataset
-2. Build the SQLite searchable card database
-3. Build the token database
-4. Download and cache **all non-token card images**
-5. Download token images
-
-## Important
-
-The first startup can take a long time.
-
-The app now displays:
-
-```text
-FULL IMAGE CACHE MODE ENABLED
-First startup may take a long time while all card images download.
-```
-
-After this completes, the printer works **fully offline**.
-
----
-
-# Raspberry Pi Kiosk Mode
-
-For the best appliance feel:
-
-## Boot directly to console
-
-```bash
-sudo raspi-config
-```
-
-Choose:
-
-```text
-System Options → Boot / Auto Login → Console Autologin
-```
-
-## Larger retro Linux console font
-
-```bash
-sudo dpkg-reconfigure console-setup
-```
-
-Recommended:
-
-```text
-Font: TerminusBold
-Size: 16x32
-```
-
----
-
-# Auto-start at boot
-
-Create a systemd service:
-
-```bash
-sudo nano /etc/systemd/system/momir-printer.service
-```
-
-Use:
-
-```ini
-[Unit]
-Description=Momir Vig Printer
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-User=momir
-WorkingDirectory=/home/momir/Momir-Vig-Printer
-ExecStart=/home/momir/Momir-Vig-Printer/venv/bin/python /home/momir/Momir-Vig-Printer/main.py
-Restart=always
-RestartSec=3
-StandardInput=tty
-TTYPath=/dev/tty1
-
-[Install]
-WantedBy=multi-user.target
-```
-
-Enable it:
-
-```bash
-sudo systemctl daemon-reload
-sudo systemctl enable momir-printer.service
-sudo systemctl start momir-printer.service
-```
-
----
-
-# Recommended Workflow
-
-## Daily usage
-
-```text
-Boot Pi → splash screen → cache check → ready prompt
-```
-
-Then print by:
-
-* mana value
-* token name
-* exact card name
-
-## Fully offline after first run
-
-Once the cache is complete, no internet is required.
-
----
+| File | What it does |
+|---|---|
+| `main.py` | Entry point: starts the services, the web server and the console UI |
+| `wifi.py` | NetworkManager (`nmcli`) control and the setup‑hotspot state machine |
+| `webapp.py` | Flask API, captive portal, static web app (`static/`) |
+| `services.py` | Shared actions (Momir, print card/token, network slips) |
+| `printer.py` | Thread‑safe print queue for the ESC/POS printer |
+| `downloader.py` | Scryfall sync, streaming index build, image cache |
+| `search.py` / `tokens.py` | Card and token lookup |
+| `console_ui.py` | Keyboard/monitor interface |
+| `deploy/` | Installer, systemd unit, polkit, udev and captive‑portal configs |

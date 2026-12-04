@@ -10,3 +10,7 @@ data/*.sqlite
 venv/
 data/scryfall_version.txt
 
+.pytest_cache/
+data/*.db*
+data/*.part
+data/momir.log

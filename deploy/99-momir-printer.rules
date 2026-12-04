@@ -1,0 +1,5 @@
+# Installed to /etc/udev/rules.d/
+# Lets members of the "lp" group use the Epson TM-T88 over USB without root.
+# Change idVendor/idProduct if you use a different ESC/POS printer
+# (find yours with `lsusb`).
+SUBSYSTEM=="usb", ATTRS{idVendor}=="04b8", ATTRS{idProduct}=="0202", MODE="0664", GROUP="lp"

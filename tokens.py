@@ -1,29 +1,47 @@
+"""Token lookup logic (no UI code; used by both the web app and console)."""
+
 import difflib
 import json
-import time
+import threading
 
-from rich.console import Console
-from rich.table import Table
+from config import TOKEN_FILE
 
-from config import DATA_DIR
-from input_utils import esc_input
-from printer import print_image
+COLOR_MAP = {
+    "white": "W", "w": "W",
+    "blue": "U", "u": "U",
+    "black": "B", "b": "B",
+    "red": "R", "r": "R",
+    "green": "G", "g": "G",
+}
 
-TOKEN_FILE = DATA_DIR / "tokens.json"
-console = Console()
+KEYWORDS = [
+    "flying", "trample", "vigilance", "haste", "deathtouch", "lifelink",
+    "first strike", "double strike", "menace", "reach", "hexproof",
+    "indestructible", "ward", "defender", "prowess",
+]
+
+_cache = {"mtime": None, "tokens": []}
+_lock = threading.Lock()
 
 
 def load_tokens():
-    if not TOKEN_FILE.exists():
-        console.print("[red]Token database missing.[/red]")
+    """Token list, re-read only when tokens.json changes on disk."""
+    try:
+        mtime = TOKEN_FILE.stat().st_mtime
+    except FileNotFoundError:
         return []
-
-    with TOKEN_FILE.open("r", encoding="utf-8") as f:
-        return json.load(f)
+    with _lock:
+        if _cache["mtime"] != mtime:
+            with TOKEN_FILE.open("r", encoding="utf-8") as f:
+                _cache["tokens"] = json.load(f)
+            _cache["mtime"] = mtime
+        return _cache["tokens"]
 
 
 def smart_match(tokens, name):
     name = name.lower().strip()
+    if not name:
+        return []
 
     exact = [t for t in tokens if t["name"].lower() == name]
     if exact:
@@ -33,34 +51,50 @@ def smart_match(tokens, name):
     if exact_token:
         return exact_token
 
+    # "rats" -> "rat", "elves" -> "elf"
+    singulars = {name.rstrip("s"), name[:-3] + "f" if name.endswith("ves") else name}
+    plural = [t for t in tokens if t["name"].lower() in singulars]
+    if plural:
+        return plural
+
     substring = [t for t in tokens if name in t["name"].lower()]
     if substring:
         return substring
 
-    names = [t["name"] for t in tokens]
-    close = difflib.get_close_matches(name, names, n=10, cutoff=0.7)
+    names = sorted({t["name"] for t in tokens})
+    close = set(difflib.get_close_matches(name, names, n=10, cutoff=0.7))
     return [t for t in tokens if t["name"] in close]
 
 
 def filter_pt(tokens, pt):
     try:
-        p, t = pt.split("/")
-        return [c for c in tokens if c.get("power") == p and c.get("toughness") == t]
-    except Exception:
+        p, t = [x.strip() for x in pt.split("/")]
+    except (AttributeError, ValueError):
         return tokens
+    return [c for c in tokens if c.get("power") == p and c.get("toughness") == t]
+
+
+def parse_colors(text):
+    """'red green' / 'RG' / 'colorless' -> set of color letters, or None."""
+    text = (text or "").strip().lower()
+    if not text:
+        return None
+    if text in ("c", "colorless", "none"):
+        return set()
+
+    words = text.replace(",", " ").split()
+    if len(words) == 1 and all(ch in "wubrg" for ch in words[0]) and words[0] not in COLOR_MAP:
+        return {ch.upper() for ch in words[0]}
+
+    desired = {COLOR_MAP[w] for w in words if w in COLOR_MAP}
+    return desired or None
 
 
 def filter_color(tokens, text):
-    color_map = {
-        "white": "W",
-        "blue": "U",
-        "black": "B",
-        "red": "R",
-        "green": "G",
-    }
-    desired = {color_map.get(c) for c in text.split() if c in color_map}
-    desired.discard(None)
-    return [t for t in tokens if set(t.get("colors", [])) == desired]
+    desired = text if isinstance(text, set) else parse_colors(text)
+    if desired is None:
+        return tokens
+    return [t for t in tokens if set(t.get("colors") or []) == desired]
 
 
 def extract_keywords(card):
@@ -68,26 +102,12 @@ def extract_keywords(card):
     if not text:
         return "No abilities"
 
-    keywords = [
-        "flying",
-        "trample",
-        "vigilance",
-        "haste",
-        "deathtouch",
-        "lifelink",
-        "first strike",
-        "double strike",
-        "menace",
-        "reach",
-        "hexproof",
-        "indestructible",
-        "ward",
-    ]
-    found = [k for k in keywords if k in text.lower()]
+    found = [k for k in KEYWORDS if k in text.lower()]
     if found:
         return ", ".join(found)
 
-    return text.split("\n")[0][:60]
+    first = text.split("\n")[0]
+    return first if len(first) <= 60 else first[:57] + "..."
 
 
 def token_signature(token):
@@ -95,38 +115,30 @@ def token_signature(token):
         token.get("name", "").strip().lower(),
         token.get("power"),
         token.get("toughness"),
-        tuple(token.get("colors", [])),
+        tuple(sorted(token.get("colors") or [])),
         (token.get("oracle_text") or "").strip().lower(),
     )
 
 
 def dedupe_token_variants(matches):
-    """
-    Collapse artwork/printing variants of the same functional token into one option.
-    Keeps one representative token plus aggregated set info.
-    """
+    """Collapse art/printing variants of the same functional token."""
     grouped = {}
 
     for token in matches:
         sig = token_signature(token)
-        if sig not in grouped:
-            grouped[sig] = {
-                "token": token,
-                "sets": [],
-                "count": 0,
-            }
-
+        group = grouped.setdefault(sig, {"token": token, "sets": [], "ids": [], "count": 0})
         set_code = token.get("set_code", "") or "?"
-        if set_code not in grouped[sig]["sets"]:
-            grouped[sig]["sets"].append(set_code)
-
-        grouped[sig]["count"] += 1
+        if set_code not in group["sets"]:
+            group["sets"].append(set_code)
+        group["ids"].append(token["id"])
+        group["count"] += 1
 
     deduped = []
     for group in grouped.values():
         token = dict(group["token"])
         token["_variant_count"] = group["count"]
         token["_set_codes"] = sorted(group["sets"])
+        token["_variant_ids"] = group["ids"]
         deduped.append(token)
 
     deduped.sort(
@@ -137,128 +149,47 @@ def dedupe_token_variants(matches):
             t.get("oracle_text") or "",
         )
     )
-
     return deduped
 
 
-def choose_from_list(matches):
-    unique_matches = dedupe_token_variants(matches)
+def search_tokens(name, pt=None, colors=None, limit=40):
+    """Distinct functional tokens matching a name and optional filters.
 
-    table = Table(title="Multiple token matches", border_style="magenta")
-    table.add_column("#", style="cyan", no_wrap=True)
-    table.add_column("Name", style="bold white")
-    table.add_column("PT", style="yellow", no_wrap=True)
-    table.add_column("Colors", style="green", no_wrap=True)
-    table.add_column("Abilities", style="dim")
-    table.add_column("Sets", style="blue")
-
-    limited = unique_matches[:10]
-    for i, m in enumerate(limited, start=1):
-        pt = f"{m.get('power', '?')}/{m.get('toughness', '?')}"
-        colors = "".join(m.get("colors", []))
-        abilities = extract_keywords(m)
-        sets = ", ".join(m.get("_set_codes", [])[:4])
-        if len(m.get("_set_codes", [])) > 4:
-            sets += "..."
-
-        table.add_row(str(i), m["name"], pt, colors, abilities, sets)
-
-    console.print()
-    console.print(table)
-    console.print()
-
-    while True:
-        choice = esc_input("Select number: ")
-        if choice is None:
-            return None
-
-        if choice.isdigit():
-            idx = int(choice) - 1
-            if 0 <= idx < len(limited):
-                return limited[idx]
-
-        console.print("[red]Invalid selection.[/red]")
-
-def print_multiple(path):
-    console.print()
-    count_input = esc_input("How many copies? (default 1): ")
-    if count_input is None:
-        return
-
-    count_input = count_input.strip()
-
-    if count_input == "":
-        count = 1
-    elif count_input.isdigit() and int(count_input) > 0:
-        count = int(count_input)
-    else:
-        console.print("[yellow]Invalid input, printing 1 copy.[/yellow]")
-        count = 1
-
-    for i in range(count):
-        console.print()
-        console.print(f"[green]Printing copy {i+1}/{count}[/green]")
-        print_image(path)
-        time.sleep(0.3)
-
-
-def select_token_from_name(name):
-    tokens = load_tokens()
-    if not tokens:
-        return None
-
-    matches = smart_match(tokens, name)
-    if not matches:
-        return None
-
-    if len(matches) == 1:
-        return matches[0]
-
-    console.print()
-    pt_input = esc_input("Optional PT (e.g. 3/3): ")
-    if pt_input is None:
-        return None
-
-    if pt_input:
-        filtered = filter_pt(matches, pt_input)
+    Filters that would remove every match are ignored, the same way the
+    console prompts behave.
+    """
+    matches = smart_match(load_tokens(), name)
+    if pt:
+        filtered = filter_pt(matches, pt)
         if filtered:
             matches = filtered
+    if colors:
+        filtered = filter_color(matches, colors)
+        if filtered:
+            matches = filtered
+    return dedupe_token_variants(matches)[:limit]
 
-    # Deduplicate after PT filtering so repeated art variants disappear early.
-    matches = dedupe_token_variants(matches)
 
-    if len(matches) > 1:
-        console.print()
-        color_input = esc_input("Optional color(s): ")
-        if color_input is None:
-            return None
+def token_by_id(token_id):
+    for token in load_tokens():
+        if token["id"] == token_id:
+            return token
+    return None
 
-        color_input = color_input.strip().lower()
-        if color_input:
-            filtered = filter_color(matches, color_input)
-            if filtered:
-                matches = filtered
 
-    if len(matches) > 1:
-        return choose_from_list(matches)
-
-    return matches[0]
-
-def token_mode_from_name(name):
-    card = select_token_from_name(name)
-    if not card:
-        return False
-
-    console.print()
-    console.print(
-        f"[bold magenta]Printing token:[/bold magenta] "
-        f"[bold white]{card['name']}[/bold white]"
-    )
-
-    path = card.get("local_image")
-    if path:
-        print_multiple(path)
-        return True
-
-    console.print("[red]Image missing.[/red]")
-    return False
+def describe_token(token):
+    """Small JSON-friendly summary for the UI."""
+    pt = None
+    if token.get("power") is not None or token.get("toughness") is not None:
+        pt = f"{token.get('power', '?')}/{token.get('toughness', '?')}"
+    return {
+        "id": token["id"],
+        "name": token["name"],
+        "pt": pt,
+        "colors": "".join(token.get("colors") or []) or "C",
+        "type_line": token.get("type_line", ""),
+        "abilities": extract_keywords(token),
+        "oracle_text": token.get("oracle_text", ""),
+        "sets": token.get("_set_codes", [token.get("set_code", "")]),
+        "variants": token.get("_variant_count", 1),
+    }

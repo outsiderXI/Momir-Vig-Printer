@@ -1,0 +1,9 @@
+// Installed to /etc/polkit-1/rules.d/
+// Allows the momir-printer service user to manage Wi-Fi through
+// NetworkManager (scan, join networks, run the setup hotspot) without root.
+polkit.addRule(function(action, subject) {
+    if (action.id.indexOf("org.freedesktop.NetworkManager.") === 0 &&
+        subject.user === "@USER@") {
+        return polkit.Result.YES;
+    }
+});

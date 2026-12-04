@@ -1,103 +1,117 @@
+"""Card lookups against the local SQLite index."""
+
 import random
+import re
 import sqlite3
+import threading
+import time
 
-from rapidfuzz import fuzz, process
+from config import DB_FILE, IMAGE_DIR, MOMIR_INCLUDE_UNSETS
+from downloader import is_cached
 
-from config import DB_FILE, IMAGE_DIR
+try:
+    from rapidfuzz import fuzz, process
+except ImportError:  # pragma: no cover - rapidfuzz is in requirements.txt
+    fuzz = process = None
+
+
+# Which printing to use when someone just types a card name.
+PREFERRED_PRINTING_ORDER = """
+    CASE WHEN lang = 'en' THEN 0 ELSE 1 END,
+    CASE WHEN promo = 0 THEN 0 ELSE 1 END,
+    CASE WHEN full_art = 0 THEN 0 ELSE 1 END,
+    CASE WHEN textless = 0 THEN 0 ELSE 1 END,
+    CASE WHEN border_color = 'black' THEN 0 ELSE 1 END,
+    CASE WHEN frame = '2015' THEN 0
+         WHEN frame = '2003' THEN 1
+         WHEN frame = '1997' THEN 2
+         ELSE 3
+    END,
+    CASE WHEN rarity = 'common' THEN 0
+         WHEN rarity = 'uncommon' THEN 1
+         WHEN rarity = 'rare' THEN 2
+         WHEN rarity = 'mythic' THEN 3
+         ELSE 4
+    END,
+    released_at ASC,
+    set_code ASC,
+    id ASC
+"""
+
+CARD_FIELDS = "id, name, cmc, type_line"
+
+
+def _connect():
+    conn = sqlite3.connect(DB_FILE)
+    return conn
+
+
+def _query(sql, params=(), one=False):
+    if not DB_FILE.exists():
+        return None if one else []
+    conn = _connect()
+    try:
+        cur = conn.execute(sql, params)
+        return cur.fetchone() if one else cur.fetchall()
+    finally:
+        conn.close()
+
+
+# --------------------------------------------------------------------------
+# Momir
+# --------------------------------------------------------------------------
+def _momir_filter():
+    if MOMIR_INCLUDE_UNSETS:
+        return "momir_ok = 1"
+    return "momir_ok = 1 AND NOT (set_type = 'funny' AND border_color = 'silver')"
 
 
 def random_creature_by_cmc(cmc):
-    conn = sqlite3.connect(DB_FILE)
-    cur = conn.cursor()
-    cur.execute(
-        """
-        SELECT id
-        FROM cards
-        WHERE is_creature = 1 AND cmc = ?
-        """,
+    """Pick a random creature with this mana value.
+
+    Every distinct creature has the same chance, no matter how many times it
+    has been reprinted (picking a random *printing* would make Llanowar Elves
+    dozens of times likelier than a creature printed once).
+    """
+    names = _query(
+        f"SELECT DISTINCT name FROM cards WHERE {_momir_filter()} AND cmc = ?",
         (cmc,),
     )
-    rows = cur.fetchall()
-    conn.close()
-
-    if not rows:
+    if not names:
         return None
 
-    return random.choice(rows)[0]
+    name = random.choice(names)[0]
+    return exact_card_row_by_name(name)
 
 
-def get_card_details(card_id):
-    conn = sqlite3.connect(DB_FILE)
-    cur = conn.cursor()
-    cur.execute(
-        """
-        SELECT id, name, cmc, type_line
-        FROM cards
-        WHERE id = ?
-        LIMIT 1
-        """,
-        (card_id,),
+def momir_pool_sizes():
+    rows = _query(
+        f"SELECT cmc, COUNT(DISTINCT name) FROM cards WHERE {_momir_filter()} GROUP BY cmc"
     )
-    row = cur.fetchone()
-    conn.close()
-    return row
+    return {cmc: n for cmc, n in rows}
+
+
+# --------------------------------------------------------------------------
+# Lookups
+# --------------------------------------------------------------------------
+def get_card_details(card_id):
+    return _query(f"SELECT {CARD_FIELDS} FROM cards WHERE id = ? LIMIT 1", (card_id,), one=True)
 
 
 def exact_card_row_by_name(name):
-    """
-    Return one preferred exact non-token printing automatically.
-
-    Preference order:
-    - exact English paper card
-    - not promo
-    - not full art
-    - not textless
-    - black border
-    - normal modern frame
-    - earliest release among normal printings
-    """
-
-    conn = sqlite3.connect(DB_FILE)
-    cur = conn.cursor()
-
-    cur.execute(
-        """
-        SELECT
-            id,
-            name,
-            cmc,
-            type_line
+    """Preferred non-token printing for an exact (case-insensitive) name."""
+    return _query(
+        f"""
+        SELECT {CARD_FIELDS}
         FROM cards
-        WHERE name = ?
+        WHERE name = ? COLLATE NOCASE
           AND is_token = 0
-        ORDER BY
-            CASE WHEN lang = 'en' THEN 0 ELSE 1 END,
-            CASE WHEN promo = 0 THEN 0 ELSE 1 END,
-            CASE WHEN full_art = 0 THEN 0 ELSE 1 END,
-            CASE WHEN textless = 0 THEN 0 ELSE 1 END,
-            CASE WHEN border_color = 'black' THEN 0 ELSE 1 END,
-            CASE WHEN frame = '2015' THEN 0
-                 WHEN frame = '2003' THEN 1
-                 WHEN frame = '1997' THEN 2
-                 ELSE 3
-            END,
-            CASE WHEN rarity = 'common' THEN 0
-                 WHEN rarity = 'uncommon' THEN 1
-                 WHEN rarity = 'rare' THEN 2
-                 WHEN rarity = 'mythic' THEN 3
-                 ELSE 4
-            END,
-            released_at ASC,
-            set_code ASC,
-            id ASC
+        ORDER BY {PREFERRED_PRINTING_ORDER}
         LIMIT 1
         """,
         (name,),
+        one=True,
     )
-
-    row = cur.fetchone()
-    conn.close()
-    return row
 
 
 def exact_card_id_by_name(name):
@@ -105,73 +119,114 @@ def exact_card_id_by_name(name):
     return row[0] if row else None
 
 
-def search_card_candidates(name, limit=20):
-    conn = sqlite3.connect(DB_FILE)
-    cur = conn.cursor()
-
-    prefix_query = " ".join(part + "*" for part in name.split() if part.strip())
-    if prefix_query:
-        cur.execute(
-            """
-            SELECT c.id, c.name, c.cmc, c.type_line
-            FROM cards_fts f
-            JOIN cards c ON c.id = f.id
-            WHERE f.name MATCH ?
-              AND c.is_token = 0
-            LIMIT ?
-            """,
-            (prefix_query, limit),
-        )
-        fts_rows = cur.fetchall()
-        if fts_rows:
-            conn.close()
-            return _decorate_candidates(fts_rows)
-
-    cur.execute(
-        """
-        SELECT id, name, cmc, type_line
+def printings_for_name(name, limit=60):
+    """All printings of a card, preferred first (for the art/set picker)."""
+    rows = _query(
+        f"""
+        SELECT id, name, cmc, type_line, set_code, set_name, released_at
         FROM cards
-        WHERE is_token = 0
-        """
+        WHERE name = ? COLLATE NOCASE AND is_token = 0
+        ORDER BY {PREFERRED_PRINTING_ORDER}
+        LIMIT ?
+        """,
+        (name, limit),
     )
-    rows = cur.fetchall()
-    conn.close()
+    return [
+        {
+            "id": r[0],
+            "name": r[1],
+            "cmc": r[2],
+            "type_line": r[3],
+            "set_code": r[4],
+            "set_name": r[5],
+            "released_at": r[6],
+            "cached": is_cached(r[0]),
+        }
+        for r in rows
+    ]
 
-    if not rows:
+
+def _fts_query(text):
+    words = re.sub(r"[^\w]+", " ", text, flags=re.UNICODE).split()
+    return " ".join(f'"{w}"*' for w in words)
+
+
+_names_cache = {"mtime": None, "names": []}
+_names_lock = threading.Lock()
+
+
+def _all_card_names():
+    try:
+        mtime = DB_FILE.stat().st_mtime
+    except FileNotFoundError:
+        return []
+    with _names_lock:
+        if _names_cache["mtime"] != mtime:
+            rows = _query("SELECT DISTINCT name FROM cards WHERE is_token = 0")
+            _names_cache["names"] = [r[0] for r in rows]
+            _names_cache["mtime"] = mtime
+        return _names_cache["names"]
+
+
+def _fuzzy_names(text, limit):
+    names = _all_card_names()
+    if not names:
+        return []
+    if process is not None:
+        matches = process.extract(text, names, scorer=fuzz.WRatio, limit=limit)
+        return [m for m, score, _ in matches if score >= 70]
+    import difflib
+
+    return difflib.get_close_matches(text, names, n=limit, cutoff=0.6)
+
+
+def search_card_candidates(text, limit=20):
+    """Distinct card names matching the text, each with its preferred printing."""
+    text = (text or "").strip()
+    if not text:
         return []
 
-    name_lookup = [r[1] for r in rows]
-    fuzzy = process.extract(name, name_lookup, scorer=fuzz.WRatio, limit=limit)
+    names = []
+    fts = _fts_query(text)
+    if fts:
+        try:
+            rows = _query(
+                """
+                SELECT DISTINCT c.name
+                FROM cards_fts f
+                JOIN cards c ON c.id = f.id
+                WHERE cards_fts MATCH ? AND c.is_token = 0
+                ORDER BY length(c.name)
+                LIMIT ?
+                """,
+                (fts, limit),
+            )
+            names = [r[0] for r in rows]
+        except sqlite3.OperationalError:
+            names = []
+
+    if not names:
+        names = _fuzzy_names(text, limit)
 
     out = []
-    used_names = set()
-
-    for matched_name, score, _ in fuzzy:
-        if score < 70 or matched_name in used_names:
-            continue
-
-        used_names.add(matched_name)
-        preferred = exact_card_row_by_name(matched_name)
-        if preferred:
-            out.append(preferred)
-
+    for name in names:
+        row = exact_card_row_by_name(name)
+        if row:
+            out.append(row)
     return _decorate_candidates(out)
 
 
 def _decorate_candidates(rows):
-    decorated = []
-    for card_id, name, cmc, type_line in rows:
-        cached = (IMAGE_DIR / f"{card_id}.jpg").exists()
-        decorated.append(
-            {
-                "id": card_id,
-                "name": name,
-                "cmc": cmc,
-                "type_line": type_line,
-                "cached": cached,
-            }
-        )
-    return decorated
+    return [
+        {
+            "id": card_id,
+            "name": name,
+            "cmc": cmc,
+            "type_line": type_line,
+            "cached": is_cached(card_id),
+        }
+        for card_id, name, cmc, type_line in rows
+    ]
 
 
 def search_card(name):
@@ -183,13 +238,33 @@ def search_card(name):
     return candidates[0]["id"] if candidates else None
 
 
-def cache_stats():
-    image_count = len(list(IMAGE_DIR.glob("*.jpg")))
-    image_size = sum(p.stat().st_size for p in IMAGE_DIR.glob("*.jpg") if p.is_file())
-    return {
-        "image_count": image_count,
-        "image_size_bytes": image_size,
-    }
+# --------------------------------------------------------------------------
+# Stats
+# --------------------------------------------------------------------------
+_stats_cache = {"at": 0, "value": None}
+
+
+def cache_stats(max_age=60):
+    """Image cache size. Cached for a minute: walking ~100k files is slow."""
+    now = time.time()
+    if _stats_cache["value"] is None or now - _stats_cache["at"] > max_age:
+        count = 0
+        size = 0
+        for path in IMAGE_DIR.iterdir():
+            if path.suffix in (".png", ".jpg") and ".tmp" not in path.name:
+                count += 1
+                try:
+                    size += path.stat().st_size
+                except OSError:
+                    pass
+        _stats_cache["value"] = {"image_count": count, "image_size_bytes": size}
+        _stats_cache["at"] = now
+    return dict(_stats_cache["value"])
+
+
+def card_count():
+    row = _query("SELECT COUNT(DISTINCT name) FROM cards WHERE is_token = 0", one=True)
+    return row[0] if row else 0
 
 
 def human_size(num_bytes):

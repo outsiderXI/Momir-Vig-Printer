@@ -2,7 +2,6 @@ import random
 import shutil
 import sys
 import time
-from pathlib import Path
 
 from PIL import Image
 from rich.align import Align
@@ -10,6 +9,8 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn
 from rich.text import Text
+
+from config import ASSETS_DIR
 
 console = Console()
 
@@ -57,7 +58,7 @@ def show_quote():
 def show_splash(delay=0.045):
     console.clear()
 
-    image_path = Path("assets/momir_vig.png")
+    image_path = ASSETS_DIR / "momir_vig.png"
     if not image_path.exists():
         console.print(
             Panel(

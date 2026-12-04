@@ -1,0 +1,28 @@
+[Unit]
+Description=Momir Vig Printer (web app, Wi-Fi setup, console)
+# Deliberately NOT waiting for network-online.target: when there is no
+# network, this service is what creates one (the setup hotspot).
+After=NetworkManager.service systemd-user-sessions.service
+Wants=NetworkManager.service
+# The console UI takes over tty1 (use Alt+F2 for a login prompt).
+Conflicts=getty@tty1.service
+
+[Service]
+Type=simple
+User=@USER@
+WorkingDirectory=@APP_DIR@
+EnvironmentFile=-/etc/default/momir-printer
+ExecStart=@APP_DIR@/venv/bin/python @APP_DIR@/main.py
+Restart=always
+RestartSec=3
+# Lets the web app use port 80 (needed for the phone captive-portal popup)
+# without running as root.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+# Console UI on the Pi's screen/keyboard. Remove these three lines (and add
+# --headless to ExecStart) for a printer with no monitor.
+StandardInput=tty
+StandardOutput=tty
+TTYPath=/dev/tty1
+
+[Install]
+WantedBy=multi-user.target

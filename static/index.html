@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0d1f1a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>Momir Vig Printer</title>
+  <link rel="icon" href="/favicon.ico">
+  <link rel="apple-touch-icon" href="/favicon.ico">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">◈</span>
+      <div>
+        <h1>Momir Vig</h1>
+        <p class="sub">Thermal card printer</p>
+      </div>
+    </div>
+    <button class="status-pill" id="statusPill" data-tab="printer" type="button">…</button>
+  </header>
+
+  <div id="banner" class="banner" hidden></div>
+
+  <main>
+    <!-- MOMIR ---------------------------------------------------------->
+    <section class="panel" id="tab-momir" data-panel="momir">
+      <h2>Momir</h2>
+      <p class="hint">Choose X, then create a random creature with that mana value.</p>
+      <div class="mv-grid" id="mvGrid"></div>
+      <button class="primary big" id="momirGo" type="button" disabled>Choose a mana value</button>
+      <div id="momirResult" class="result" hidden></div>
+    </section>
+
+    <!-- TOKENS --------------------------------------------------------->
+    <section class="panel" id="tab-tokens" data-panel="tokens" hidden>
+      <h2>Tokens</h2>
+      <input class="search" id="tokenQuery" type="search" placeholder="Token name — rat, treasure, soldier…" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <div class="filters">
+        <input id="tokenPt" class="pt" type="text" inputmode="text" placeholder="P/T e.g. 1/1" autocomplete="off">
+        <div class="chips" id="colorChips">
+          <button type="button" class="chip c-w" data-color="W" aria-label="White">W</button>
+          <button type="button" class="chip c-u" data-color="U" aria-label="Blue">U</button>
+          <button type="button" class="chip c-b" data-color="B" aria-label="Black">B</button>
+          <button type="button" class="chip c-r" data-color="R" aria-label="Red">R</button>
+          <button type="button" class="chip c-g" data-color="G" aria-label="Green">G</button>
+          <button type="button" class="chip c-c" data-color="C" aria-label="Colorless">C</button>
+        </div>
+      </div>
+      <div class="list" id="tokenResults"></div>
+    </section>
+
+    <!-- CARDS ---------------------------------------------------------->
+    <section class="panel" id="tab-cards" data-panel="cards" hidden>
+      <h2>Any card</h2>
+      <input class="search" id="cardQuery" type="search" placeholder="Card name — Sol Ring, Counterspell…" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <div class="list" id="cardResults"></div>
+    </section>
+
+    <!-- PRINTER / WIFI --------------------------------------------------->
+    <section class="panel" id="tab-printer" data-panel="printer" hidden>
+      <div id="setupIntro" class="setup-intro" hidden>
+        <h2>Connect your printer to Wi‑Fi</h2>
+        <p>Pick your network below and enter its password. The printer will leave this setup network and join yours.</p>
+      </div>
+
+      <div class="card-box">
+        <h3>Wi‑Fi</h3>
+        <div id="wifiSummary" class="kv"></div>
+        <div class="row-buttons">
+          <button type="button" class="secondary" id="wifiScan">Scan for networks</button>
+          <button type="button" class="secondary" id="printAddress">Print address slip</button>
+        </div>
+        <div class="list" id="wifiNetworks"></div>
+        <details class="hidden-net">
+          <summary>Hidden network…</summary>
+          <form id="hiddenForm" class="stack">
+            <input name="ssid" placeholder="Network name (SSID)" autocomplete="off" autocapitalize="off" required>
+            <input name="password" type="password" placeholder="Password (blank if open)" autocomplete="off">
+            <button class="primary" type="submit">Connect</button>
+          </form>
+        </details>
+        <div id="savedNetworks"></div>
+      </div>
+
+      <div class="card-box">
+        <h3>Card data</h3>
+        <div id="syncSummary" class="kv"></div>
+        <div class="progress" id="syncProgress" hidden><div></div></div>
+        <button type="button" class="secondary" id="syncNow">Check for card updates</button>
+      </div>
+
+      <div class="card-box">
+        <h3>Print queue</h3>
+        <div id="printerSummary" class="kv"></div>
+        <ul class="jobs" id="jobList"></ul>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabs" role="tablist">
+    <button type="button" data-tab="momir" class="active">🎲<span>Momir</span></button>
+    <button type="button" data-tab="tokens">🐀<span>Tokens</span></button>
+    <button type="button" data-tab="cards">🃏<span>Cards</span></button>
+    <button type="button" data-tab="printer">📶<span>Printer</span></button>
+  </nav>
+
+  <div id="overlay" class="overlay" hidden></div>
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
