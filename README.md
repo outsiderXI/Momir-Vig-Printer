@@ -14,7 +14,7 @@ A **Raspberry Pi MTG thermal card printer** you control from your phone:
 ## How Wi‑Fi setup works
 
 1. Plug in the Pi and printer. If the Pi can't reach a known network within ~45 seconds, it
-   starts its own Wi‑Fi network called **`MomirVig-XXXX`** (password `momirvig`).
+   starts its own open Wi‑Fi network called **`MomirVig-XXXX`** (no password).
 2. The printer **prints a setup slip**. Scan its first QR code with your phone camera to join
    the printer's network.
 3. Your phone pops up the setup page automatically (a captive portal). If it doesn't, scan the
@@ -74,7 +74,7 @@ Edit `/etc/default/momir-printer`, then run `sudo systemctl restart momir-printe
 | Setting | Default | |
 |---|---|---|
 | `MOMIR_CACHE_MODE` | `full` | `full` = every card image (~60 GB). `momir` = creatures + tokens only. `ondemand` = download when printed |
-| `MOMIR_HOTSPOT_PASSWORD` | `momirvig` | Setup network password (8–63 chars, empty = open) |
+| `MOMIR_HOTSPOT_PASSWORD` | *(empty)* | Setup network password; empty = open network, or 8–63 chars for WPA2 |
 | `MOMIR_WIFI_BOOT_GRACE` | `45` | Seconds to wait for a known network before starting setup mode |
 | `MOMIR_PRINT_NETWORK_SLIPS` | `true` | Print the setup and address slips |
 | `MOMIR_INCLUDE_UNSETS` | `false` | Include silver‑bordered Un‑cards in Momir |

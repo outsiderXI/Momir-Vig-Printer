@@ -101,8 +101,9 @@ WIFI_BACKEND = _env("MOMIR_WIFI_BACKEND", "nmcli")
 WIFI_INTERFACE = _env("MOMIR_WIFI_INTERFACE", "wlan0")
 # SSID prefix; the last 4 hex digits of the Wi-Fi MAC are appended.
 HOTSPOT_SSID_PREFIX = _env("MOMIR_HOTSPOT_SSID", "MomirVig")
-# WPA2 password for the setup hotspot (8-63 chars). Printed on the setup slip.
-HOTSPOT_PASSWORD = _env("MOMIR_HOTSPOT_PASSWORD", "momirvig")
+# Setup hotspot password. Empty (the default) = open network, no password.
+# Set 8-63 characters to use WPA2 instead; it's printed on the setup slip.
+HOTSPOT_PASSWORD = _env("MOMIR_HOTSPOT_PASSWORD", "")
 HOTSPOT_ADDRESS = _env("MOMIR_HOTSPOT_ADDRESS", "10.42.0.1")
 HOTSPOT_CONNECTION_NAME = "momir-hotspot"
 # How long to wait for a saved network at boot before starting the hotspot.

@@ -105,3 +105,15 @@ def test_setup_slip_wifi_qr_escaping():
     })
     qr = next(v for k, v in slip if k == "qr")
     assert qr == r"WIFI:T:WPA;S:Momir\;Vig;P:pa\:ss;;"
+
+
+def test_open_hotspot_is_default_and_slip_has_no_password():
+    import config
+
+    assert config.HOTSPOT_PASSWORD == ""
+    mgr = wifi.WifiManager(wifi.FakeBackend(), clock=lambda: 0, sleep=lambda s: None)
+    status = mgr.status()
+    assert status["hotspot_password"] == ""
+    slip = services.setup_slip(status)
+    assert next(v for k, v in slip if k == "qr") == "WIFI:T:nopass;S:MomirVig-3F2A;P:;;"
+    assert not any("Password" in str(v) for _, v in slip)
