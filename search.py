@@ -5,6 +5,7 @@ import re
 import sqlite3
 import threading
 import time
+import unicodedata
 
 from config import DB_FILE, IMAGE_DIR, MOMIR_INCLUDE_UNSETS
 from downloader import is_cached
@@ -146,47 +147,133 @@ def printings_for_name(name, limit=60):
     ]
 
 
+def _normalize(text):
+    """Lowercase, strip accents and punctuation: "Lim-Dûl's Vault" -> "lim dul s vault"."""
+    text = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
+
+
 def _fts_query(text):
-    words = re.sub(r"[^\w]+", " ", text, flags=re.UNICODE).split()
+    words = _normalize(text).split()
     return " ".join(f'"{w}"*' for w in words)
 
 
-_names_cache = {"mtime": None, "names": []}
+_names_cache = {"mtime": None, "names": [], "norms": []}
 _names_lock = threading.Lock()
 
 
 def _all_card_names():
+    """(names, normalized names) of every non-token card, cached per DB file."""
     try:
         mtime = DB_FILE.stat().st_mtime
     except FileNotFoundError:
-        return []
+        return [], []
     with _names_lock:
         if _names_cache["mtime"] != mtime:
             rows = _query("SELECT DISTINCT name FROM cards WHERE is_token = 0")
-            _names_cache["names"] = [r[0] for r in rows]
-            _names_cache["mtime"] = mtime
-        return _names_cache["names"]
+            names = [r[0] for r in rows]
+            _names_cache.update(names=names, norms=[_normalize(n) for n in names], mtime=mtime)
+        return _names_cache["names"], _names_cache["norms"]
 
 
-def _fuzzy_names(text, limit):
-    names = _all_card_names()
+def _ratio_scores(query, choices, cutoff):
+    """{index: score} for choices scoring >= cutoff (0-100, edit-distance based)."""
+    if process is not None:
+        return {
+            idx: score
+            for _, score, idx in process.extract(
+                query, choices, scorer=fuzz.ratio, score_cutoff=cutoff, limit=50
+            )
+        }
+    # Fallback when rapidfuzz isn't installed: the same Indel similarity that
+    # fuzz.ratio computes (2 * longest common subsequence / total length).
+    out = {}
+    for idx, choice in enumerate(choices):
+        total = len(query) + len(choice)
+        score = 100.0 * 2 * _lcs_length(query, choice) / total if total else 100.0
+        if score >= cutoff:
+            out[idx] = score
+    return out
+
+
+def _lcs_length(a, b):
+    prev = [0] * (len(b) + 1)
+    for ch in a:
+        cur = [0]
+        for j, other in enumerate(b, 1):
+            cur.append(prev[j - 1] + 1 if ch == other else max(prev[j], cur[j - 1]))
+        prev = cur
+    return prev[-1]
+
+
+def _typo_cutoff(query):
+    n = len(query)
+    if n <= 4:
+        return 88
+    if n <= 7:
+        return 84
+    return 80
+
+
+def _fuzzy_names(text, limit=8):
+    """Card names within a few typos of the text.
+
+    Compares against the whole name ("conterspell" -> Counterspell) and
+    against the start of the name, for a typo made while still typing
+    ("lightnig bo" -> Lightning Bolt). Only names nearly as close as the
+    best match are kept, so one typo doesn't produce a page of loose hits.
+    """
+    query = _normalize(text)
+    if len(query) < 3:
+        return []
+    names, norms = _all_card_names()
     if not names:
         return []
-    if process is not None:
-        matches = process.extract(text, names, scorer=fuzz.WRatio, limit=limit)
-        return [m for m, score, _ in matches if score >= 70]
-    import difflib
 
-    return difflib.get_close_matches(text, names, n=limit, cutoff=0.6)
+    cutoff = _typo_cutoff(query)
+    scores = _ratio_scores(query, norms, cutoff)
+    prefixes = [n[: len(query)] for n in norms]
+    for idx, score in _ratio_scores(query, prefixes, cutoff + 3).items():
+        if len(norms[idx]) > len(query):
+            score -= 3  # a whole-name match beats a prefix match
+            if score > scores.get(idx, 0):
+                scores[idx] = score
+
+    if not scores:
+        return []
+    best = max(scores.values())
+    ranked = sorted(
+        (idx for idx, score in scores.items() if score >= best - 6),
+        key=lambda i: (-scores[i], len(names[i]), names[i]),
+    )
+    return [names[i] for i in ranked[:limit]]
+
+
+def _rank_name(name, query):
+    """Exact match first, then names starting with the text, then the rest."""
+    norm = _normalize(name)
+    if norm == query:
+        tier = 0
+    elif norm.startswith(query):
+        tier = 1
+    else:
+        tier = 2
+    return (tier, len(name), name)
 
 
 def search_card_candidates(text, limit=20):
-    """Distinct card names matching the text, each with its preferred printing."""
-    text = (text or "").strip()
-    if not text:
+    """Card names matching what was typed, each with its preferred printing.
+
+    Every word typed must start a word in the card name ("count spell" finds
+    Counterspell). Only if nothing matches is the text treated as a typo,
+    and the closest names are returned with ``match = "typo"``.
+    """
+    query = _normalize(text)
+    if not query:
         return []
 
     names = []
+    match = "name"
     fts = _fts_query(text)
     if fts:
         try:
@@ -196,24 +283,27 @@ def search_card_candidates(text, limit=20):
                 FROM cards_fts f
                 JOIN cards c ON c.id = f.id
                 WHERE cards_fts MATCH ? AND c.is_token = 0
-                ORDER BY length(c.name)
-                LIMIT ?
+                LIMIT 500
                 """,
-                (fts, limit),
+                (fts,),
             )
-            names = [r[0] for r in rows]
+            names = sorted((r[0] for r in rows), key=lambda n: _rank_name(n, query))[:limit]
         except sqlite3.OperationalError:
             names = []
 
     if not names:
-        names = _fuzzy_names(text, limit)
+        names = _fuzzy_names(text)
+        match = "typo"
 
     out = []
     for name in names:
         row = exact_card_row_by_name(name)
         if row:
             out.append(row)
-    return _decorate_candidates(out)
+    results = _decorate_candidates(out)
+    for r in results:
+        r["match"] = match
+    return results
 
 
 def _decorate_candidates(rows):

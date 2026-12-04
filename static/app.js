@@ -47,6 +47,25 @@
     return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
   }
 
+  // Typing fires several searches; on a Pi an older, broader one can finish
+  // after the newest and overwrite it. latestOnly() cancels the previous
+  // request and drops any response that isn't for the newest search.
+  function latestOnly() {
+    let seq = 0;
+    let controller = null;
+    return {
+      start() {
+        seq += 1;
+        if (controller) controller.abort();
+        controller = new AbortController();
+        return { id: seq, signal: controller.signal };
+      },
+      cancel() { seq += 1; if (controller) controller.abort(); controller = null; },
+      isCurrent(id) { return id === seq; },
+    };
+  }
+  const isAbort = (e) => e && e.name === "AbortError";
+
   const imgUrl = (id, fetchIt = true) => `/api/image/${encodeURIComponent(id)}${fetchIt ? "?fetch=1" : ""}`;
 
   function copiesControl() {
@@ -284,14 +303,17 @@
     searchTokens();
   }));
 
+  const tokenSearch = latestOnly();
   const searchTokens = debounce(async () => {
     const q = $("#tokenQuery").value.trim();
     const list = $("#tokenResults");
-    if (!q) { list.innerHTML = ""; return; }
+    if (!q) { tokenSearch.cancel(); list.innerHTML = ""; return; }
+    const req = tokenSearch.start();
     const colors = state.colors.has("C") ? "colorless" : [...state.colors].join("");
     const params = new URLSearchParams({ q, pt: $("#tokenPt").value.trim(), colors });
     try {
-      const { results } = await api(`/api/tokens/search?${params}`);
+      const { results } = await api(`/api/tokens/search?${params}`, { signal: req.signal });
+      if (!tokenSearch.isCurrent(req.id)) return;
       if (!results.length) { list.innerHTML = `<div class="empty">No tokens found.</div>`; return; }
       list.innerHTML = results.map((t) => `
         <div class="item" data-id="${esc(t.id)}">
@@ -303,7 +325,9 @@
         </div>`).join("");
       $$(".item", list).forEach((el) => el.addEventListener("click", () => openToken(el)));
       if (results.length === 1) openToken($(".item", list));
-    } catch (e) { list.innerHTML = `<div class="empty error-text">${esc(e.message)}</div>`; }
+    } catch (e) {
+      if (!isAbort(e) && tokenSearch.isCurrent(req.id)) list.innerHTML = `<div class="empty error-text">${esc(e.message)}</div>`;
+    }
   }, 250);
 
   $("#tokenQuery").addEventListener("input", searchTokens);
@@ -339,14 +363,18 @@
   // ------------------------------------------------------------------
   // Cards
   // ------------------------------------------------------------------
+  const cardSearch = latestOnly();
   const searchCards = debounce(async () => {
     const q = $("#cardQuery").value.trim();
     const list = $("#cardResults");
-    if (q.length < 2) { list.innerHTML = ""; return; }
+    if (q.length < 2) { cardSearch.cancel(); list.innerHTML = ""; return; }
+    const req = cardSearch.start();
     try {
-      const { results } = await api(`/api/cards/search?${new URLSearchParams({ q })}`);
+      const { results } = await api(`/api/cards/search?${new URLSearchParams({ q })}`, { signal: req.signal });
+      if (!cardSearch.isCurrent(req.id)) return;
       if (!results.length) { list.innerHTML = `<div class="empty">No cards found.</div>`; return; }
-      list.innerHTML = results.map((c) => `
+      const typo = results[0].match === "typo";
+      list.innerHTML = (typo ? `<div class="item-meta">No card named “${esc(q)}”. Did you mean:</div>` : "") + results.map((c) => `
         <div class="item" data-id="${esc(c.id)}" data-name="${esc(c.name)}">
           <div class="item-head">
             <span class="item-title">${esc(c.name)}</span>
@@ -355,8 +383,10 @@
           <div class="item-meta">${esc(c.type_line)}${c.cached ? "" : " · not cached"}</div>
         </div>`).join("");
       $$(".item", list).forEach((el) => el.addEventListener("click", () => openCard(el)));
-    } catch (e) { list.innerHTML = `<div class="empty error-text">${esc(e.message)}</div>`; }
-  }, 250);
+    } catch (e) {
+      if (!isAbort(e) && cardSearch.isCurrent(req.id)) list.innerHTML = `<div class="empty error-text">${esc(e.message)}</div>`;
+    }
+  }, 300);
   $("#cardQuery").addEventListener("input", searchCards);
 
   async function openCard(el) {

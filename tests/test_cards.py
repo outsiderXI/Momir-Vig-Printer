@@ -88,3 +88,43 @@ def test_parse_colors():
     assert parse_colors("WU") == {"W", "U"}
     assert parse_colors("colorless") == set()
     assert parse_colors("") is None
+
+
+def names(results):
+    return [r["name"] for r in results]
+
+
+def test_exact_name_shows_only_that_card(card_db):
+    import search
+
+    assert names(search.search_card_candidates("counterspell")) == ["Counterspell"]
+    assert names(search.search_card_candidates("Counterspell"))[0] == "Counterspell"
+
+
+def test_partial_name_ranks_prefix_matches(card_db):
+    import search
+
+    res = names(search.search_card_candidates("counter"))
+    assert set(res) == {"Counterspell", "Counterflux", "Countermand", "Counterlash"}
+    assert all(r["match"] == "name" for r in search.search_card_candidates("counter"))
+
+
+def test_word_prefixes_and_accents(card_db):
+    import search
+
+    assert names(search.search_card_candidates("light bol")) == ["Lightning Bolt"]
+    assert names(search.search_card_candidates("lim dul")) == ["Lim-Dûl's Vault"]
+
+
+def test_typos_suggest_only_close_names(card_db):
+    import search
+
+    # still typing: a normal match, not a typo
+    assert search.search_card_candidates("counterspel")[0]["match"] == "name"
+    for typo in ("conterspell", "cuonterspell", "countrespell", "counterpsell"):
+        res = search.search_card_candidates(typo)
+        assert names(res) == ["Counterspell"], (typo, names(res))
+        assert res[0]["match"] == "typo"
+    assert names(search.search_card_candidates("brainstrom")) == ["Brainstorm"]
+    assert names(search.search_card_candidates("lightnig bo")) == ["Lightning Bolt"]
+    assert search.search_card_candidates("zzzqqq") == []

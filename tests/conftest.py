@@ -66,6 +66,14 @@ SAMPLE_CARDS = [
     make_card("Wacky Goblin", 2, "Creature — Goblin", set_code="ust", set_type="funny", border_color="silver"),
     # Digital-only: excluded entirely.
     make_card("Arena Thing", 2, "Creature — Bot", set_code="ymid", digital=True, games=["arena"]),
+    # Search ranking / typo tests (non-creatures, so the Momir pool is unchanged)
+    make_card("Counterspell", 2, "Instant", set_code="mh2"),
+    make_card("Counterflux", 3, "Instant", set_code="rtr"),
+    make_card("Countermand", 4, "Instant", set_code="ths"),
+    make_card("Counterlash", 6, "Instant", set_code="bok"),
+    make_card("Lightning Bolt", 1, "Instant", set_code="m10"),
+    make_card("Brainstorm", 1, "Instant", set_code="ice"),
+    make_card("Lim-Dûl's Vault", 2, "Instant", set_code="all"),
     # Tokens
     make_card("Rat", 0, "Token Creature — Rat", layout="token", set_code="tm21", power="1", toughness="1", colors=["B"]),
     make_card("Rat", 0, "Token Creature — Rat", layout="token", set_code="twoe", power="1", toughness="1", colors=["B"]),
