@@ -44,6 +44,9 @@ def _env_hex(name, default):
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = Path(_env("MOMIR_DATA_DIR", str(BASE_DIR / "data")))
 IMAGE_DIR = DATA_DIR / "images"
+# Scryfall card data. New downloads are the gzip-compressed JSON Lines file
+# (~80 MB); scryfall_cards.json is the older uncompressed format (~500 MB).
+BULK_JSONL = DATA_DIR / "scryfall_cards.jsonl.gz"
 BULK_JSON = DATA_DIR / "scryfall_cards.json"
 DB_FILE = DATA_DIR / "cards.db"
 TOKEN_FILE = DATA_DIR / "tokens.json"

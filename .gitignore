@@ -14,3 +14,5 @@ data/scryfall_version.txt
 data/*.db*
 data/*.part
 data/momir.log
+data/*.gz
+data/*.part

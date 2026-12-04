@@ -11,6 +11,7 @@ console are serving requests:
 * nothing loads the ~500 MB bulk file into memory at once.
 """
 
+import gzip
 import json
 import logging
 import os
@@ -27,6 +28,7 @@ from requests.adapters import HTTPAdapter
 
 from config import (
     BULK_JSON,
+    BULK_JSONL,
     CACHE_MODE,
     DATA_DIR,
     DB_FILE,
@@ -156,6 +158,17 @@ def _get_json(url):
     return body
 
 
+def _download_link(meta):
+    """(url, format) for a bulk item. Scryfall now publishes gzipped JSON
+    Lines (``jsonl_download_uri``); older responses had one big JSON array
+    (``download_uri``). Prefer the smaller JSONL file when both exist."""
+    if meta.get("jsonl_download_uri"):
+        return meta["jsonl_download_uri"], "jsonl"
+    if meta.get("download_uri"):
+        return meta["download_uri"], "json"
+    return None, None
+
+
 def _default_cards_meta():
     """Scryfall's description of the "Default Cards" bulk file."""
     body = _get_json(SCRYFALL_BULK_URL)
@@ -164,18 +177,17 @@ def _default_cards_meta():
     if meta is None:
         raise SyncError("Scryfall's bulk data list has no \"default_cards\" file right now.")
 
-    if not meta.get("download_uri") and meta.get("uri"):
-        # The list entry is missing the link; the item's own API object
-        # normally has it.
-        log.warning("default_cards entry has no download_uri (fields: %s); fetching %s",
+    if _download_link(meta)[0] is None and meta.get("uri"):
+        # The list entry has no link; the item's own API object may.
+        log.warning("default_cards entry has no download link (fields: %s); fetching %s",
                     sorted(meta), meta["uri"])
         meta = {**meta, **_get_json(meta["uri"])}
 
-    if not meta.get("download_uri"):
-        log.error("Bulk data entry without download_uri: %s", json.dumps(meta)[:2000])
+    if _download_link(meta)[0] is None:
+        log.error("Bulk data entry without a download link: %s", json.dumps(meta)[:2000])
         raise SyncError(
-            "Scryfall didn't include a download link for the card data. "
-            "This is usually temporary while Scryfall regenerates its files."
+            "Scryfall didn't include a download link for the card data "
+            f"(it sent: {', '.join(sorted(meta))})."
         )
     meta.setdefault("updated_at", "")
     return meta
@@ -206,13 +218,23 @@ def local_bulk_version():
     return None
 
 
+def bulk_file():
+    """The card data file on disk (newest format first), or None."""
+    for path in (BULK_JSONL, BULK_JSON):
+        if path.exists():
+            return path
+    return None
+
+
 def download_bulk_database(meta=None):
     meta = meta or _default_cards_meta()
-    tmp = BULK_JSON.with_suffix(".json.part")
+    url, fmt = _download_link(meta)
+    target = BULK_JSONL if fmt == "jsonl" else BULK_JSON
+    tmp = target.with_name(target.name + ".part")
 
-    with session.get(meta["download_uri"], stream=True, timeout=60) as response:
+    with session.get(url, stream=True, timeout=60) as response:
         response.raise_for_status()
-        total = int(response.headers.get("content-length", 0))
+        total = int(response.headers.get("content-length", 0)) or int(meta.get("compressed_size") or 0)
         SYNC_STATUS.update(
             state="downloading_bulk",
             message="Downloading card data from Scryfall",
@@ -221,30 +243,42 @@ def download_bulk_database(meta=None):
             total=total,
         )
         with tmp.open("wb") as f:
+            # iter_content undoes any transport compression; a .gz file
+            # stays gzipped and is detected when it is read.
             for chunk in response.iter_content(chunk_size=1024 * 1024):
                 if chunk:
                     f.write(chunk)
                     SYNC_STATUS.advance(len(chunk))
 
-    tmp.replace(BULK_JSON)
+    tmp.replace(target)
+    # Free the space taken by the other format, if an older download exists.
+    for other in (BULK_JSONL, BULK_JSON):
+        if other != target and other.exists():
+            other.unlink()
     # Only record the version once the file is complete, so an interrupted
     # download is retried on the next start instead of being skipped.
     if meta.get("updated_at"):
         VERSION_FILE.write_text(meta["updated_at"], encoding="utf-8")
 
 
-def iter_bulk_cards(path=BULK_JSON, progress=None):
+def _is_gzip(path):
+    with path.open("rb") as f:
+        return f.read(2) == b"\x1f\x8b"
+
+
+def iter_bulk_cards(path=None, progress=None):
     """Yield cards from a Scryfall bulk file without loading it all at once.
 
-    Scryfall writes one card object per line; that is streamed. If a file
-    ever arrives in a different layout we fall back to json.load.
-    ``progress(bytes_read)`` is called periodically while streaming.
+    Handles JSON Lines (one card per line, optionally gzipped) and the
+    older JSON array with one card per line. Anything else falls back to
+    json.load. ``progress(bytes_read)`` reports position in the file on disk.
     """
-    bytes_read = 0
-    with path.open("rb") as f:
+    path = path or bulk_file()
+    gzipped = _is_gzip(path)
+    with path.open("rb") as raw_file:
+        stream = gzip.GzipFile(fileobj=raw_file) if gzipped else raw_file
         streamed_any = False
-        for raw in f:
-            bytes_read += len(raw)
+        for raw in stream:
             line = raw.strip()
             if line in (b"[", b"]", b""):
                 continue
@@ -258,13 +292,14 @@ def iter_bulk_cards(path=BULK_JSON, progress=None):
                 break
             streamed_any = True
             if progress is not None:
-                progress(bytes_read)
+                progress(raw_file.tell())
             yield card
         else:
             return
 
     log.warning("Bulk file is not line-delimited; loading it into memory instead.")
-    with path.open("r", encoding="utf-8") as f:
+    opener = gzip.open if gzipped else open
+    with opener(path, "rt", encoding="utf-8") as f:
         yield from json.load(f)
 
 
@@ -377,7 +412,7 @@ def build_indexes():
         message="Building the card search index",
         unit="bytes",
         done=0,
-        total=BULK_JSON.stat().st_size,
+        total=bulk_file().stat().st_size,
         error=None,
     )
 
@@ -448,6 +483,7 @@ def build_indexes():
             fts_batch.clear()
             SYNC_STATUS.update(done=position["bytes"])
 
+    SYNC_STATUS.update(done=position["bytes"], message="Saving the card search index")
     if batch:
         cur.executemany(insert_sql, batch)
         cur.executemany("INSERT INTO cards_fts VALUES (?,?)", fts_batch)
@@ -496,7 +532,7 @@ def database_summary():
     return {
         "ready": database_ready(),
         "data_version": version,  # Scryfall's updated_at for the data we have
-        "has_bulk_file": BULK_JSON.exists(),
+        "has_bulk_file": bulk_file() is not None,
     }
 
 
@@ -634,7 +670,7 @@ def initialize_database(download_images=True, stop_event=None):
     IMAGE_DIR.mkdir(parents=True, exist_ok=True)
 
     if not has_internet():
-        if not database_ready() and BULK_JSON.exists():
+        if not database_ready() and bulk_file():
             build_indexes()  # (re)build from the card data already on disk
         ready = database_ready()
         SYNC_STATUS.update(
@@ -652,7 +688,7 @@ def initialize_database(download_images=True, stop_event=None):
         state="checking", message="Checking Scryfall for card updates", error=None, unit=None, done=0, total=0
     )
     meta = _default_cards_meta()
-    if not BULK_JSON.exists() or not meta["updated_at"] or local_bulk_version() != meta["updated_at"]:
+    if not bulk_file() or not meta["updated_at"] or local_bulk_version() != meta["updated_at"]:
         download_bulk_database(meta)
         build_indexes()
     elif not database_ready():
@@ -678,7 +714,7 @@ def sync_forever(stop_event, wake_event=None, interval_hours=24):
             error = describe_sync_error(e)
             # Can't update from Scryfall, but card data already on the SD
             # card can still be made printable.
-            if not database_ready() and BULK_JSON.exists():
+            if not database_ready() and bulk_file():
                 try:
                     build_indexes()
                 except Exception:
