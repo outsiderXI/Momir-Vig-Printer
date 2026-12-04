@@ -9,11 +9,33 @@
   <link rel="icon" href="/favicon.ico">
   <link rel="apple-touch-icon" href="/favicon.ico">
   <link rel="stylesheet" href="/static/style.css">
+  <link rel="preload" as="image" href="/static/momir_vig.jpg">
+  <script>
+    // Show the splash once per visit, and never on the Wi-Fi setup page.
+    try {
+      if (sessionStorage.getItem("momirSplash") || location.pathname === "/setup") {
+        document.documentElement.classList.add("no-splash");
+      }
+    } catch (e) { /* storage unavailable: just show it */ }
+  </script>
 </head>
 <body>
+  <div id="splash" class="splash" aria-hidden="true">
+    <div class="splash-orb">
+      <div class="splash-vortex"></div>
+      <div class="splash-ring r1"></div>
+      <div class="splash-ring r2"></div>
+      <img class="splash-art" src="/static/momir_vig.jpg" alt="">
+    </div>
+    <div class="splash-title">MOMIR VIG</div>
+    <div class="splash-quote" id="splashQuote">Sequencing creature genomes…</div>
+    <div class="splash-bar"><div></div></div>
+    <div class="splash-credit">Art: Momir Vig, Simic Visionary · Wizards of the Coast</div>
+  </div>
+
   <header class="topbar">
     <div class="brand">
-      <span class="logo" aria-hidden="true">◈</span>
+      <img class="logo" src="/static/momir_vig_icon.jpg" alt="" aria-hidden="true">
       <div>
         <h1>Momir Vig</h1>
         <p class="sub">Thermal card printer</p>

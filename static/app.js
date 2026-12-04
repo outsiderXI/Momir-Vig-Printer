@@ -277,10 +277,13 @@
       const { card, job } = await api("/api/momir", { json: { mv: state.mv } });
       const res = $("#momirResult");
       res.hidden = false;
+      res.classList.remove("reveal");
+      void res.offsetWidth; // restart the animation for every summon
       res.innerHTML = `
         <img class="preview" src="${imgUrl(card.id, false)}" alt="">
         <div class="name">${esc(card.name)}</div>
         <div class="type">${esc(card.type_line)}</div>`;
+      res.classList.add("reveal");
       toast(job.status === "queued" ? "Printing…" : "Sent to printer");
       watchJob(job.id);
     } catch (e) {
@@ -619,8 +622,34 @@
   });
 
   // ------------------------------------------------------------------
+  // splash
+  // ------------------------------------------------------------------
+  const QUOTES = [
+    "Consult the Simic Combine…", "Evolving the battlefield…", "Sequencing creature genomes…",
+    "Mutating battlefield organisms…", "Stabilizing mana matrix…", "Summoning creature prototype…",
+    "Breeding new evolutionary forms…", "Initializing biomantic protocols…", "The experiment begins…",
+  ];
+
+  function runSplash() {
+    const el = $("#splash");
+    if (!el) return;
+    if (document.documentElement.classList.contains("no-splash")) { el.remove(); return; }
+    $("#splashQuote").textContent = QUOTES[Math.floor(Math.random() * QUOTES.length)];
+    try { sessionStorage.setItem("momirSplash", "1"); } catch (_) { /* ignore */ }
+    const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const close = () => {
+      if (el.classList.contains("hide")) return;
+      el.classList.add("hide");
+      setTimeout(() => el.remove(), 500);
+    };
+    el.addEventListener("click", close);
+    setTimeout(close, reduce ? 900 : 2400);
+  }
+
+  // ------------------------------------------------------------------
   // boot
   // ------------------------------------------------------------------
+  runSplash();
   buildMvGrid();
   const initial = location.pathname === "/setup" ? "printer" : (location.hash || "#momir").slice(1);
   showTab(["momir", "tokens", "cards", "printer"].includes(initial) ? initial : "momir");
