@@ -2,10 +2,12 @@
 
 A **Raspberry Pi MTG thermal card printer** you control from your phone:
 
-* 🎲 **Momir**: pick X (0–16) and print a random creature with that mana value
-* 🐀 **Tokens**: search `rat`, `treasure`, `soldier`, filter by P/T and color, print several copies
-* 🃏 **Any card**: search by name, choose the printing, preview it, and print
+* 🎲 **Momir**: tap X (0–16) to print a random creature, with a 2‑second undo, a per‑game history and one‑tap reprints
+* 🐀 **Tokens**: one‑tap common tokens (Treasure, Clue, Food, Soldier, Zombie…), recently printed tokens, or search with P/T and color filters
+* 🃏 **Any card**: search by name (typos are fine), choose the printing, preview it, print ×1/×2/×3/×5
 * 📶 **Wireless setup from your phone**: no Ethernet, keyboard or monitor needed
+* 🖨️ **Printer status**: out‑of‑paper, low‑paper and unplugged warnings
+* 🎨 **Themes**: Simic (default), Azorius (light), Black (OLED), Izzet and Golgari; installable to your home screen
 * 💾 **Offline play** from a local image cache, even with no Wi‑Fi at all
 * 🖥️ The original **console kiosk UI** still runs on the Pi's screen, if one is attached
 
@@ -90,6 +92,20 @@ tail -f data/momir.log
 ```
 
 ---
+
+## Add it to your phone's home screen
+
+Open the web app, then **iPhone:** Safari → Share → *Add to Home Screen*;
+**Android:** Chrome menu → *Add to Home screen*. It then opens full screen with the
+Momir Vig icon. (Because the printer serves plain `http://` on your local network,
+browsers create a shortcut rather than a fully "installed" app, which works the same.)
+
+## Credits
+
+Card data and images from [Scryfall](https://scryfall.com). Magic: The Gathering and the
+Momir Vig artwork are © Wizards of the Coast; this project isn't affiliated with Wizards.
+Headings use [Cardo](https://fonts.google.com/specimen/Cardo) (SIL Open Font License,
+`static/fonts/Cardo-OFL.txt`).
 
 ## Console UI
 

@@ -193,3 +193,51 @@ def describe_token(token):
         "sets": token.get("_set_codes", [token.get("set_code", "")]),
         "variants": token.get("_variant_count", 1),
     }
+
+
+# --------------------------------------------------------------------------
+# Quick-pick presets
+# --------------------------------------------------------------------------
+PRESETS = [
+    {"label": "Treasure", "name": "treasure"},
+    {"label": "Clue", "name": "clue"},
+    {"label": "Food", "name": "food"},
+    {"label": "1/1 Soldier", "name": "soldier", "pt": "1/1", "colors": {"W"}},
+    {"label": "2/2 Zombie", "name": "zombie", "pt": "2/2", "colors": {"B"}},
+    {"label": "1/1 Spirit · flying", "name": "spirit", "pt": "1/1", "colors": {"W"}, "keyword": "flying"},
+    {"label": "1/1 Goblin", "name": "goblin", "pt": "1/1", "colors": {"R"}},
+    {"label": "1/1 Saproling", "name": "saproling", "pt": "1/1", "colors": {"G"}},
+]
+
+_preset_cache = {"mtime": None, "value": []}
+
+
+def _resolve_preset(tokens, preset):
+    matches = [t for t in tokens if t["name"].lower() == preset["name"]]
+    if "pt" in preset:
+        matches = filter_pt(matches, preset["pt"])
+    if "colors" in preset:
+        matches = [t for t in matches if set(t.get("colors") or []) == preset["colors"]]
+    if preset.get("keyword"):
+        matches = [t for t in matches if preset["keyword"] in (t.get("oracle_text") or "").lower()]
+    if not matches:
+        return None
+    # The plainest, most-printed version: e.g. a vanilla 1/1 Soldier rather
+    # than one with an extra ability.
+    variants = dedupe_token_variants(matches)
+    variants.sort(key=lambda t: (len(t.get("oracle_text") or ""), -t["_variant_count"]))
+    return variants[0]
+
+
+def preset_tokens():
+    """[(label, token)] for the quick-pick buttons, skipping any not found."""
+    tokens = load_tokens()
+    mtime = _cache["mtime"]
+    if _preset_cache["mtime"] != mtime or mtime is None:
+        resolved = []
+        for preset in PRESETS:
+            token = _resolve_preset(tokens, preset)
+            if token:
+                resolved.append((preset["label"], token))
+        _preset_cache.update(mtime=mtime, value=resolved)
+    return list(_preset_cache["value"])

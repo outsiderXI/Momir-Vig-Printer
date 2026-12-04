@@ -1,0 +1,15 @@
+{
+  "name": "Momir Vig Printer",
+  "short_name": "Momir Vig",
+  "description": "Print Momir creatures, tokens and any Magic card on your thermal printer.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b1916",
+  "theme_color": "#0b1916",
+  "icons": [
+    { "src": "/static/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/static/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

@@ -6,6 +6,7 @@ import logging
 import threading
 
 import config
+import history
 from downloader import SYNC_STATUS, database_ready, ensure_card_image, is_cached, sync_forever
 from printer import PRINT_QUEUE
 from search import get_card_details, random_creature_by_cmc
@@ -84,6 +85,7 @@ def momir(mv, attempts=6):
         if path:
             card = _card_dict(row)
             job = PRINT_QUEUE.submit_image(path, f"Momir {mv}: {card['name']}")
+            history.record_momir(mv, card)
             return card, job
     raise ActionError("Couldn't get a card image. Is the printer online, or the cache still filling?")
 
@@ -110,6 +112,7 @@ def print_token(token_id, copies=1):
     if not path:
         raise ActionError("This token's image isn't cached and couldn't be downloaded (offline?).")
     job = PRINT_QUEUE.submit_image(path, f"Token: {token['name']}", copies=_clamp_copies(copies))
+    history.record_token(token_id)
     return token, job
 
 

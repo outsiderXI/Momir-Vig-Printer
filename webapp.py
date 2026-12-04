@@ -13,11 +13,12 @@ import socket
 from flask import Flask, abort, jsonify, redirect, request, send_file, send_from_directory
 
 import config
+import history
 import services
 from downloader import database_summary, ensure_card_image, image_path
 from printer import PRINT_QUEUE
 from search import cache_stats, card_count, human_size, momir_pool_sizes, printings_for_name, search_card_candidates
-from tokens import describe_token, search_tokens
+from tokens import describe_token, preset_tokens, search_tokens, token_by_id
 
 log = logging.getLogger(__name__)
 
@@ -79,7 +80,13 @@ def create_app(svc):
 
     @app.get("/favicon.ico")
     def favicon():
-        return send_from_directory(config.ASSETS_DIR, "momir_vig.png")
+        return send_from_directory(config.STATIC_DIR, "icon-192.png")
+
+    @app.get("/manifest.webmanifest")
+    def manifest():
+        resp = send_from_directory(config.STATIC_DIR, "manifest.webmanifest")
+        resp.headers["Content-Type"] = "application/manifest+json"
+        return resp
 
     # Answer connectivity probes normally when we are *not* the hotspot
     # (e.g. the device was given a DNS override on the LAN).
@@ -145,6 +152,15 @@ def create_app(svc):
         card, job = services.momir(body().get("mv"))
         return jsonify(ok=True, card=card, job=job.to_dict())
 
+    @app.get("/api/momir/history")
+    def momir_history():
+        return jsonify(ok=True, **history.game())
+
+    @app.post("/api/momir/new-game")
+    def momir_new_game():
+        history.new_game()
+        return jsonify(ok=True, **history.game())
+
     @app.get("/api/cards/search")
     def card_search():
         q = request.args.get("q", "").strip()
@@ -169,6 +185,12 @@ def create_app(svc):
             return jsonify(ok=True, results=[])
         results = search_tokens(q, pt=request.args.get("pt"), colors=request.args.get("colors"))
         return jsonify(ok=True, results=[describe_token(t) for t in results])
+
+    @app.get("/api/tokens/quick")
+    def token_quick():
+        presets = [dict(describe_token(t), label=label) for label, t in preset_tokens()]
+        recent = [describe_token(t) for t in (token_by_id(i) for i in history.recent_tokens()) if t]
+        return jsonify(ok=True, presets=presets, recent=recent)
 
     @app.post("/api/tokens/print")
     def token_print():

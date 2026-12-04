@@ -57,6 +57,12 @@ class _LogPrinter:
     def close(self):
         pass
 
+    def paper_status(self):
+        return 2
+
+    def is_online(self):
+        return True
+
 
 def _open_printer():
     if PRINTER_BACKEND == "dummy":
@@ -118,6 +124,54 @@ def _print_slip(printer, slip):
 
 
 # --------------------------------------------------------------------------
+# Health checks
+# --------------------------------------------------------------------------
+class PrinterProblem(Exception):
+    """A printer state the player can fix (paper, cover)."""
+
+
+class PrinterUnavailable(RuntimeError):
+    """The printer couldn't be opened or stopped answering."""
+
+
+PAPER_TEXT = {0: "out", 1: "low", 2: "ok"}
+
+
+def read_health(printer):
+    """Ask the printer for paper and online status (ESC/POS DLE EOT).
+
+    Not every printer answers; anything unknown is reported as None.
+    """
+    health = {"connected": True, "paper": None, "online": None}
+    try:
+        health["paper"] = PAPER_TEXT.get(printer.paper_status())
+    except Exception as e:
+        log.debug("paper_status unavailable: %s", e)
+    try:
+        health["online"] = bool(printer.is_online())
+    except Exception as e:
+        log.debug("is_online unavailable: %s", e)
+    return health
+
+
+def describe_health(health, last_error=None):
+    """(ok, message) for the UI."""
+    if health.get("connected") is False:
+        return False, "Printer not found. Check its USB cable and that it's switched on."
+    if health.get("paper") == "out":
+        return False, "Out of paper. Load a new roll."
+    if health.get("online") is False:
+        return False, "Printer is offline. Is the cover open?"
+    if last_error:
+        return False, last_error
+    if health.get("paper") == "low":
+        return True, "Paper is running low."
+    if health.get("connected") is None:
+        return True, "Waiting for the first printer check."
+    return True, "Ready"
+
+
+# --------------------------------------------------------------------------
 # Queue
 # --------------------------------------------------------------------------
 class PrintJob:
@@ -157,6 +211,8 @@ class PrintQueue:
         self._thread = None
         self.last_error = None
         self.last_success = None
+        self.health = {"connected": None, "paper": None, "online": None, "checked": None}
+        self.health_interval = 30
 
     # ---- public API ------------------------------------------------------
     def start(self):
@@ -187,20 +243,51 @@ class PrintQueue:
             return len(self._pending)
 
     def status(self):
+        ok, message = describe_health(self.health, self.last_error)
         return {
-            "online": self.last_error is None,
+            "online": ok,
+            "message": message,
+            "paper": self.health.get("paper"),
+            "connected": self.health.get("connected"),
             "last_error": self.last_error,
             "last_success": self.last_success,
             "pending": self.pending_count(),
         }
 
+    def check_health(self):
+        """Open the printer briefly and ask for its status."""
+        printer = None
+        try:
+            printer = _open_printer()
+            health = read_health(printer)
+        except Exception as e:
+            log.debug("Printer health check failed: %s", e)
+            health = {"connected": False, "paper": None, "online": None}
+        finally:
+            if printer is not None:
+                try:
+                    printer.close()
+                except Exception:
+                    pass
+        health["checked"] = time.time()
+        self.health = health
+        # A problem that's been fixed (paper loaded, cable replugged)
+        # shouldn't keep showing as the last error.
+        if health["connected"] and health["paper"] != "out" and health["online"] is not False:
+            self.last_error = None
+        return health
+
     # ---- worker ----------------------------------------------------------
     def _run(self):
+        self.check_health()
         while True:
             with self._cond:
-                while not self._pending:
-                    self._cond.wait()
-                job = self._pending.popleft()
+                if not self._pending:
+                    self._cond.wait(self.health_interval)
+                job = self._pending.popleft() if self._pending else None
+            if job is None:
+                self.check_health()  # idle: refresh paper / connection status
+                continue
             job.status = "printing"
             try:
                 self._execute(job)
@@ -210,7 +297,10 @@ class PrintQueue:
             except Exception as e:
                 job.status = "failed"
                 job.error = str(e) or e.__class__.__name__
-                self.last_error = job.error
+                if isinstance(e, PrinterUnavailable):
+                    self.health["connected"] = False
+                if isinstance(e, (PrinterProblem, PrinterUnavailable)):
+                    self.last_error = job.error
                 log.error("Print job %s (%s) failed: %s", job.id, job.label, job.error)
             finally:
                 job.done_event.set()
@@ -229,8 +319,14 @@ class PrintQueue:
             if copy + 1 < job.copies:
                 time.sleep(COPY_PAUSE_SECONDS)
 
-    @staticmethod
-    def _print_once(printer, job, paths):
+    def _print_once(self, printer, job, paths):
+        health = read_health(printer)
+        health["checked"] = time.time()
+        self.health = health
+        if health["paper"] == "out":
+            raise PrinterProblem("Out of paper. Load a new roll and try again.")
+        if health["online"] is False:
+            raise PrinterProblem("Printer is offline. Close the cover and try again.")
         if job.slip:
             _print_slip(printer, job.slip)
         for path in paths:
@@ -245,6 +341,8 @@ class PrintQueue:
                 printer = _open_printer()
                 action(printer)
                 return
+            except PrinterProblem:
+                raise  # retrying won't load paper
             except Exception as e:
                 last_error = e
                 log.warning("Printer attempt %s/%s failed: %s", attempt, self.retries, e)
@@ -256,7 +354,9 @@ class PrintQueue:
                         printer.close()
                     except Exception:
                         pass
-        raise RuntimeError(f"Printer unavailable after {self.retries} attempts: {last_error}")
+        raise PrinterUnavailable(
+            f"Couldn't reach the printer ({last_error}). Check its USB cable and that it's switched on."
+        )
 
 
 PRINT_QUEUE = PrintQueue()

@@ -1,22 +1,30 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="simic">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0d1f1a">
+  <meta name="theme-color" content="#0b1916">
   <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Momir Vig">
   <title>Momir Vig Printer</title>
-  <link rel="icon" href="/favicon.ico">
-  <link rel="apple-touch-icon" href="/favicon.ico">
-  <link rel="stylesheet" href="/static/style.css">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/static/icon-192.png">
+  <link rel="apple-touch-icon" href="/static/icon-180.png">
+  <link rel="preload" as="font" type="font/woff" href="/static/fonts/Cardo-Bold.woff" crossorigin>
   <link rel="preload" as="image" href="/static/momir_vig.jpg">
+  <link rel="stylesheet" href="/static/style.css">
   <script>
-    // Show the splash once per visit, and never on the Wi-Fi setup page.
+    // Applied before first paint so there is no flash of the wrong theme.
     try {
+      var t = localStorage.getItem("momirTheme");
+      if (t) document.documentElement.setAttribute("data-theme", t);
+      // Splash once per visit, never on the Wi-Fi setup page.
       if (sessionStorage.getItem("momirSplash") || location.pathname === "/setup") {
         document.documentElement.classList.add("no-splash");
       }
-    } catch (e) { /* storage unavailable: just show it */ }
+    } catch (e) { /* storage unavailable */ }
   </script>
 </head>
 <body>
@@ -47,21 +55,41 @@
   <div id="banner" class="banner" hidden></div>
 
   <main>
-    <!-- MOMIR ---------------------------------------------------------->
-    <section class="panel" id="tab-momir" data-panel="momir">
-      <h2>Momir</h2>
-      <p class="hint">Choose X, then create a random creature with that mana value.</p>
-      <div class="mv-grid" id="mvGrid"></div>
-      <button class="primary big" id="momirGo" type="button" disabled>Choose a mana value</button>
-      <div id="momirResult" class="result" hidden></div>
+    <!-- MOMIR ----------------------------------------------------------->
+    <section class="panel" data-panel="momir">
+      <div class="momir-layout">
+        <div class="momir-left">
+          <h2>Momir</h2>
+          <p class="hint">Tap X to create a random creature with that mana value.</p>
+          <div class="mana-grid" id="manaGrid"></div>
+          <div class="pending" id="momirPending" hidden>
+            <div class="pending-text"></div>
+            <button type="button" class="pending-undo">Undo</button>
+            <div class="pending-bar"><div></div></div>
+          </div>
+        </div>
+        <div class="momir-right">
+          <div id="momirResult" class="result" hidden></div>
+          <div class="history">
+            <div class="history-head">
+              <h3 id="historyTitle">This game</h3>
+              <button type="button" class="ghost" id="newGame">New game</button>
+            </div>
+            <ul class="history-list" id="historyList"></ul>
+          </div>
+        </div>
+      </div>
     </section>
 
-    <!-- TOKENS --------------------------------------------------------->
-    <section class="panel" id="tab-tokens" data-panel="tokens" hidden>
-      <h2>Tokens</h2>
-      <input class="search" id="tokenQuery" type="search" placeholder="Token name — rat, treasure, soldier…" autocomplete="off" autocapitalize="off" spellcheck="false">
-      <div class="filters">
-        <input id="tokenPt" class="pt" type="text" inputmode="text" placeholder="P/T e.g. 1/1" autocomplete="off">
+    <!-- PRINT (cards + tokens) -------------------------------------------->
+    <section class="panel" data-panel="print" hidden>
+      <div class="segmented" role="tablist" aria-label="What to print">
+        <button type="button" data-mode="cards" class="on">Cards</button>
+        <button type="button" data-mode="tokens">Tokens</button>
+      </div>
+      <input class="search" id="printQuery" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Card name — Sol Ring, Counterspell…">
+      <div class="filters" id="tokenFilters" hidden>
+        <input id="tokenPt" class="pt" type="text" placeholder="P/T e.g. 1/1" autocomplete="off">
         <div class="chips" id="colorChips">
           <button type="button" class="chip c-w" data-color="W" aria-label="White">W</button>
           <button type="button" class="chip c-u" data-color="U" aria-label="Blue">U</button>
@@ -71,64 +99,83 @@
           <button type="button" class="chip c-c" data-color="C" aria-label="Colorless">C</button>
         </div>
       </div>
-      <div class="list" id="tokenResults"></div>
+      <div id="quickTokens" class="quick" hidden>
+        <h3>Common tokens</h3>
+        <div class="quick-grid" id="presetList"></div>
+        <div id="recentWrap" hidden>
+          <h3>Recently printed</h3>
+          <div class="quick-grid" id="recentList"></div>
+        </div>
+      </div>
+      <div class="list" id="printResults"></div>
     </section>
 
-    <!-- CARDS ---------------------------------------------------------->
-    <section class="panel" id="tab-cards" data-panel="cards" hidden>
-      <h2>Any card</h2>
-      <input class="search" id="cardQuery" type="search" placeholder="Card name — Sol Ring, Counterspell…" autocomplete="off" autocapitalize="off" spellcheck="false">
-      <div class="list" id="cardResults"></div>
-    </section>
-
-    <!-- PRINTER / WIFI --------------------------------------------------->
-    <section class="panel" id="tab-printer" data-panel="printer" hidden>
+    <!-- PRINTER ---------------------------------------------------------->
+    <section class="panel" data-panel="printer" hidden>
       <div id="setupIntro" class="setup-intro" hidden>
         <h2>Connect your printer to Wi‑Fi</h2>
         <p>Pick your network below and enter its password. The printer will leave this setup network and join yours.</p>
       </div>
 
-      <div class="card-box">
-        <h3>Wi‑Fi</h3>
-        <div id="wifiSummary" class="kv"></div>
-        <div class="row-buttons">
-          <button type="button" class="secondary" id="wifiScan">Scan for networks</button>
-          <button type="button" class="secondary" id="printAddress">Print address slip</button>
+      <div class="summary" id="printerSummaryLine"></div>
+
+      <details class="section" id="secWifi">
+        <summary><span>📶 Wi‑Fi</span><span class="summary-hint" id="wifiHint"></span></summary>
+        <div class="section-body">
+          <div id="wifiSummary" class="kv"></div>
+          <div class="row-buttons">
+            <button type="button" class="secondary" id="wifiScan">Scan for networks</button>
+            <button type="button" class="secondary" id="printAddress">Print address slip</button>
+          </div>
+          <div class="list" id="wifiNetworks"></div>
+          <details class="hidden-net">
+            <summary>Hidden network…</summary>
+            <form id="hiddenForm" class="stack">
+              <input name="ssid" placeholder="Network name (SSID)" autocomplete="off" autocapitalize="off" required>
+              <input name="password" type="password" placeholder="Password (blank if open)" autocomplete="off">
+              <button class="primary" type="submit">Connect</button>
+            </form>
+          </details>
+          <div id="savedNetworks"></div>
         </div>
-        <div class="list" id="wifiNetworks"></div>
-        <details class="hidden-net">
-          <summary>Hidden network…</summary>
-          <form id="hiddenForm" class="stack">
-            <input name="ssid" placeholder="Network name (SSID)" autocomplete="off" autocapitalize="off" required>
-            <input name="password" type="password" placeholder="Password (blank if open)" autocomplete="off">
-            <button class="primary" type="submit">Connect</button>
-          </form>
-        </details>
-        <div id="savedNetworks"></div>
-      </div>
+      </details>
 
-      <div class="card-box">
-        <h3>Card database</h3>
-        <div class="db-headline" id="dbHeadline"></div>
-        <div class="progress" id="syncProgress" hidden><div></div></div>
-        <div class="db-progress-text item-meta" id="syncProgressText" hidden></div>
-        <div id="syncSummary" class="kv"></div>
-        <button type="button" class="secondary" id="syncNow">Check for card updates</button>
-      </div>
+      <details class="section" id="secDb">
+        <summary><span>🗂️ Card database</span><span class="summary-hint" id="dbHint"></span></summary>
+        <div class="section-body">
+          <div class="db-headline" id="dbHeadline"></div>
+          <div class="progress" id="syncProgress" hidden><div></div></div>
+          <div class="db-progress-text item-meta" id="syncProgressText" hidden></div>
+          <div id="syncSummary" class="kv"></div>
+          <button type="button" class="secondary" id="syncNow">Check for card updates</button>
+        </div>
+      </details>
 
-      <div class="card-box">
-        <h3>Print queue</h3>
-        <div id="printerSummary" class="kv"></div>
-        <ul class="jobs" id="jobList"></ul>
-      </div>
+      <details class="section" id="secPrinter">
+        <summary><span>🖨️ Printer &amp; queue</span><span class="summary-hint" id="printerHint"></span></summary>
+        <div class="section-body">
+          <div id="printerSummary" class="kv"></div>
+          <ul class="jobs" id="jobList"></ul>
+        </div>
+      </details>
+
+      <details class="section" id="secLook">
+        <summary><span>🎨 Appearance</span><span class="summary-hint" id="themeHint"></span></summary>
+        <div class="section-body">
+          <div class="themes" id="themeList"></div>
+          <p class="item-meta install-tip" id="installTip"></p>
+        </div>
+      </details>
+
+      <p class="credits">Card data and images: <a href="https://scryfall.com" target="_blank" rel="noopener">Scryfall</a>.
+        Magic: The Gathering and Momir Vig art © Wizards of the Coast. Not affiliated with Wizards of the Coast.</p>
     </section>
   </main>
 
   <nav class="tabs" role="tablist">
-    <button type="button" data-tab="momir" class="active">🎲<span>Momir</span></button>
-    <button type="button" data-tab="tokens">🐀<span>Tokens</span></button>
-    <button type="button" data-tab="cards">🃏<span>Cards</span></button>
-    <button type="button" data-tab="printer">📶<span>Printer</span></button>
+    <button type="button" data-tab="momir" class="active"><span class="tab-icon">🎲</span><span>Momir</span></button>
+    <button type="button" data-tab="print"><span class="tab-icon">🃏</span><span>Print</span></button>
+    <button type="button" data-tab="printer"><span class="tab-icon">⚙️</span><span>Printer</span></button>
   </nav>
 
   <div id="overlay" class="overlay" hidden></div>
